@@ -44,7 +44,7 @@ export class Tx {
   /// The broadcast itself (a test can lose its answer).
   protected async broadcast(raw: Hex): Promise<void> { await this.c.pub.sendRawTransaction({ serializedTransaction: raw }); }
 
-  private async submit(role: Role, label: string, { notAfter, ...call }: Raw, refusal?: string): Promise<Hex> {
+  private async submit(role: Role, label: string, { notAfter, ...call }: Raw, mark: Pick<JournalLine, 'refusal' | 'intent'> = {}): Promise<Hex> {
     const w = await this.c.wallet(role);
     const from = w.account.address;
     if ((await this.reconcile()).some((l) => l.from?.toLowerCase() === from.toLowerCase())) throw new CodedError('tx:unsettled');
@@ -56,7 +56,7 @@ export class Tx {
     // broadcast there is only one journal line. A signature that is never sent initiates nothing.
     if (notAfter !== undefined && Date.now() > notAfter) throw new CodedError('quote:expired');
     const hash = keccak256(raw);
-    const base = { chainId: this.c.net.chainId, hash, role, label, nonce, from, ...(refusal ? { refusal } : {}), ...(notAfter !== undefined ? { notAfter } : {}) };
+    const base = { chainId: this.c.net.chainId, hash, role, label, nonce, from, ...mark, ...(notAfter !== undefined ? { notAfter } : {}) };
     this.journal.add({ ...base, status: 'signed', raw, sentBlock });
     await this.broadcast(raw);
     this.journal.add({ ...base, status: 'submitted' });
@@ -77,25 +77,31 @@ export class Tx {
     if (f.kind !== 'refusal') throw new CodedError(f.code);
     const full = `${label} → refused: ${f.name}`;
     // fixed gas: no estimate (it would fail), so it is sent and mined as a revert
-    const hash = await this.submit(role, full, { to: req.address, data: encodeFunctionData({ abi: req.abi as Abi, functionName: req.functionName, args: req.args ?? [] }), gas: 600_000n }, f.name);
+    const hash = await this.submit(role, full, { to: req.address, data: encodeFunctionData({ abi: req.abi as Abi, functionName: req.functionName, args: req.args ?? [] }), gas: 600_000n }, { refusal: f.name });
     return this.wait(role, full, hash, f.name);
   }
-  /// A deployment is made once per journal and label: one this journal already holds (an earlier run that exited
-  /// after broadcasting, settled here first) is returned instead of being deployed again.
-  async deploy(role: Role, label: string, art: { abi: Abi; bytecode: Hex }, args: unknown[]): Promise<{ address: Address; rec: TxRecord }> {
+  /// A deployment is made once per journal and label. One this journal already holds (an earlier run that exited
+  /// after broadcasting, settled here first) is returned if it was made for the same `intent` (by default the
+  /// exact creation code and arguments); for any other intent this refuses, naming the contract that exists.
+  async deploy(role: Role, label: string, art: { abi: Abi; bytecode: Hex }, args: unknown[], intent?: Hex): Promise<{ address: Address; rec: TxRecord }> {
+    const data = encodeDeployData({ abi: art.abi, bytecode: art.bytecode, args });
+    const want = intent ?? keccak256(data);
     await this.reconcile();
     const earlier = this.deployed(role, label);
-    if (earlier) return earlier;
-    await this.wait(role, label, await this.submit(role, label, { data: encodeDeployData({ abi: art.abi, bytecode: art.bytecode, args }) }));
+    if (earlier) {
+      if (earlier.intent !== want) throw new CodedError('deploy:exists', `"${label}" is already deployed at ${earlier.address} with other parameters; nothing sent`);
+      return earlier;
+    }
+    await this.wait(role, label, await this.submit(role, label, { data }, { intent: want }));
     return this.deployed(role, label)!;
   }
-  private deployed(role: Role, label: string): { address: Address; rec: TxRecord } | null {
+  private deployed(role: Role, label: string): { address: Address; rec: TxRecord; intent?: string } | null {
     const j = this.journal.latest().filter((l) => l.chainId === this.c.net.chainId);
     const ours = j.find((l) => l.role === role && l.label === label && (l.status === 'success' || l.replacement === 'repriced'));
     const mined = ours?.status === 'success' ? ours : j.find((l) => l.hash === ours?.by);
     if (!mined?.contract) return null;
     const rec = { label, hash: mined.hash as Hex, link: txLink(this.c.net, mined.hash as Hex), gasUsed: BigInt(mined.gasUsed ?? 0), gasWei: BigInt(mined.gasWei ?? 0), role };
-    return { address: mined.contract as Address, rec };
+    return { address: mined.contract as Address, rec, intent: ours!.intent };
   }
   async pay(role: Role, label: string, to: Address, value: bigint): Promise<TxRecord> {
     return this.wait(role, label, await this.submit(role, label, { to, value }));

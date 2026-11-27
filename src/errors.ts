@@ -7,7 +7,7 @@
 import { BaseError, ContractFunctionRevertedError, HttpRequestError, RpcRequestError, TimeoutError, WaitForTransactionReceiptTimeoutError } from 'viem';
 
 export class CodedError extends Error {
-  constructor(public code: string) { super(code); this.name = 'CodedError'; }
+  constructor(public code: string, detail?: string) { super(detail ? `${code}: ${detail}` : code); this.name = 'CodedError'; }
 }
 
 export type Failure = { kind: 'refusal'; name: string; code: string } | { kind: 'rpc'; code: string } | { kind: 'other'; code: string };

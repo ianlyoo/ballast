@@ -20,6 +20,7 @@ export interface JournalLine {
   notAfter?: number; // signed: ms epoch after which a price-dependent send may not first reach a node
   by?: string; replacement?: 'repriced' | 'cancelled' | 'replaced'; // replaced: what mined at its nonce instead
   replaces?: string; // a mined transaction that took another's nonce points back at it (with `replacement`)
+  intent?: string; // a deployment: what it was made for (Tx.deploy recovers it only for the same)
   cancels?: string; // signed by Tx itself at another line's nonce, so that one cannot mine (its deadline passed unsent)
 }
 

@@ -30,11 +30,24 @@ let vault: Address;
 const read = <T>(address: Address, abi: any, functionName: string, args: unknown[] = []) => c.pub.readContract({ address, abi, functionName, args }) as Promise<T>;
 const bal = (t: Address, who: Address) => read<bigint>(t, erc20Abi, 'balanceOf', [who]);
 
+// the real deploy script, one journal for the whole file (as a key's journal persists across runs)
+const deployJournal = join(mkdtempSync(join(tmpdir(), 'ballast-deploy-')), 'journal.jsonl');
+const deploy = (env: Record<string, string> = {}) => execFileSync('npx', ['tsx', 'scripts/deploy-mainnet.ts'],
+  { env: { ...process.env, BALLAST_NETWORK: 'fork', STDIN_SECRETS: 'seed', DEPLOY_JOURNAL: deployJournal, ...env }, input: `${TEST_SEED}\n`, encoding: 'utf8', stdio: 'pipe' });
+
 describe('mainnet fork: Ballast on the real HSKSwap WHSK/USDT pool', () => {
   before(async () => {
     assert.equal(await c.pub.getChainId(), 177);
-    const out = execFileSync('npx', ['tsx', 'scripts/deploy-mainnet.ts'], { env: { ...process.env, BALLAST_NETWORK: 'fork', STDIN_SECRETS: 'seed', DEPLOY_JOURNAL: join(mkdtempSync(join(tmpdir(), 'ballast-deploy-')), 'journal.jsonl') }, input: `${TEST_SEED}\n`, encoding: 'utf8' });
-    vault = out.match(/vault (0x[0-9a-fA-F]{40})/)![1] as Address;
+    vault = deploy().match(/vault (0x[0-9a-fA-F]{40})/)![1] as Address;
+  });
+
+  it('a second deploy run on the same journal: the same parameters recover that vault; others are refused, naming it', async () => {
+    const owner = await addrOf(c, 'owner'), nonce = await c.pub.getTransactionCount({ address: owner });
+    assert.match(deploy(), new RegExp(`vault ${vault}`), 'the same request: the same vault');
+    const other = (() => { try { deploy({ AGENT_ADDRESS: owner }); return 'succeeded'; } catch (e: any) { return String(e.stderr); } })();
+    assert.match(other, /deploy:exists/);
+    assert.ok(other.includes(vault), 'the refusal names the vault already deployed');
+    assert.equal(await c.pub.getTransactionCount({ address: owner }), nonce, 'nothing was sent');
   });
 
   it('the deploy script bound the vault to the real pool and set the agent', async () => {

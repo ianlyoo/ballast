@@ -5,7 +5,7 @@
 // DRY_RUN=1 prints the gas and HSK the deployment needs at today's gas price, and sends nothing.
 //   BALLAST_NETWORK=mainnet DRY_RUN=1 OWNER_ADDRESS=0x... npx tsx scripts/deploy-mainnet.ts
 import { writeFileSync } from 'node:fs';
-import { formatEther, formatGwei, parseUnits, encodeDeployData, keccak256, type Address } from 'viem';
+import { formatEther, formatGwei, parseUnits, encodeDeployData, keccak256, stringToHex, type Address } from 'viem';
 import { poolAbi, vaultArtifact } from '../src/abi.js';
 import { MAINNET_WHSK_USDT, networkFromEnv, addressLink } from '../src/config.js';
 import { LiveFeed } from '../src/market.js';
@@ -27,12 +27,13 @@ if (!hskIsToken0 && t1.toLowerCase() !== net.whsk.toLowerCase()) throw new Error
 const w = { hskIsToken0, dec0: hskIsToken0 ? 18 : 6, dec1: hskIsToken0 ? 6 : 18, spacing };
 const feed = new LiveFeed();
 const fair = (await feed.next()).price;
-const mandate = mandateFor(w, fair, {
+const limits = {
   stopDownPct: Number(process.env.STOP_DOWN_PCT ?? 15), stopUpPct: Number(process.env.STOP_UP_PCT ?? 30),
   maxHsk: parseUnits(process.env.MAX_HSK ?? '2000', 18), maxUsd: parseUnits(process.env.MAX_USDT ?? '160', 6),
   maxSwapHsk: parseUnits(process.env.MAX_SWAP_HSK ?? '1000', 18), maxSwapUsd: parseUnits(process.env.MAX_SWAP_USDT ?? '80', 6),
   minInterval: 300, twapWindow: 300, maxSpotTwapGap: 150, maxSwapMove: 300, maxWidthTicks: 4000,
-});
+};
+const mandate = mandateFor(w, fair, limits);
 const owner = (process.env.OWNER_ADDRESS as Address | undefined) ?? (await c.account('owner')).address;
 const agent = (process.env.AGENT_ADDRESS as Address | undefined) ?? (await c.account('agent')).address;
 const art = vaultArtifact();
@@ -53,6 +54,10 @@ if (process.env.DRY_RUN === '1') {
 const signer = (await c.account('owner')).address;
 // (DEPLOY_JOURNAL: elsewhere, for a fork that lives only as long as its node)
 const tx = new Tx(c, false, new TxJournal(process.env.DEPLOY_JOURNAL ?? `runs/deploy-journal-${net.name}-${net.chainId}-${signer.toLowerCase()}.jsonl`));
-const { address } = await tx.deploy('owner', 'deploy BallastVault on HSKSwap WHSK/USDT', art, [...args]);
+// what this deployment is for: the build, every argument but the stop band's centre (the live price, which
+// moves between runs), and the limits. A retry of the same request recovers its vault; any other is refused.
+const intent = keccak256(stringToHex(JSON.stringify({ build: keccak256(art.bytecode), args: args.slice(0, 5), limits },
+  (_k, v) => (typeof v === 'bigint' ? v.toString() : v))));
+const { address } = await tx.deploy('owner', 'deploy BallastVault on HSKSwap WHSK/USDT', art, [...args], intent);
 console.log(`vault ${address} ${addressLink(net, address)} · gas used ${tx.gas}`);
 process.exit(0);
