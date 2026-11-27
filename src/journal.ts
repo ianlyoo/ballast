@@ -20,6 +20,7 @@ export interface JournalLine {
   notAfter?: number; // signed: ms epoch after which a price-dependent send may not first reach a node
   by?: string; replacement?: 'repriced' | 'cancelled' | 'replaced'; // replaced: what mined at its nonce instead
   replaces?: string; // a mined transaction that took another's nonce points back at it (with `replacement`)
+  cancels?: string; // signed by Tx itself at another line's nonce, so that one cannot mine (its deadline passed unsent)
 }
 
 /// The refusal a reverted line was sent to hit, if it was a deliberate one (the field, or for journals written
@@ -45,12 +46,14 @@ export class TxJournal {
   /// The last word on each transaction, by chain and hash (a settled line supersedes its submission). A mined
   /// line that `replaces` another settles that one too, as replaced by it: one append records both.
   latest(): JournalLine[] {
-    const m = new Map<string, JournalLine>();
-    for (const l of this.lines()) {
+    const m = new Map<string, JournalLine>(), lines = this.lines();
+    for (const l of lines) {
       const prev = m.get(key(l));
       m.set(key(l), prev && UNSETTLED.includes(l.status) && !UNSETTLED.includes(prev.status) ? prev : { ...prev, ...l });
     }
-    for (const l of [...m.values()]) {
+    // from every appended line, not the merged view: one mined transaction can settle two of ours at its nonce
+    // (a send and our own cancellation of it), each by its own line
+    for (const l of lines) {
       if (!l.replaces || UNSETTLED.includes(l.status)) continue;
       const k = key({ chainId: l.chainId, hash: l.replaces }), orig = m.get(k);
       if (orig) m.set(k, { ...orig, status: 'replaced', by: l.hash, replacement: l.replacement });

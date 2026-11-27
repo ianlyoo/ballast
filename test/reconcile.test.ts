@@ -113,8 +113,8 @@ describe('reconcile: a repriced deliberate refusal is still that refusal', () =>
   });
 });
 
-describe('a price-dependent send is not signed after its price expires', () => {
-  it('a deadline that passes while the send is being prepared stops it before signing; nothing is journaled', async () => {
+describe('a price-dependent send does not reach a node after its price expires', () => {
+  it('a deadline that passes while the send is being prepared stops it before any broadcast; nothing is journaled', async () => {
     let clock = 1_795_759_340_000, signed = 0;
     const n = node({ head: 12n, receipts: {}, countAt: () => 5 });
     const wallet = { account: { address: FROM }, chain: {}, prepareTransactionRequest: async (r: object) => { clock += 31_000; return r; },
@@ -127,13 +127,13 @@ describe('a price-dependent send is not signed after its price expires', () => {
       await assert.rejects(new Tx(c, true, j).send('agent', 'rebalance', { address: FROM, abi: [{ type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'nonpayable' }], functionName: 'f', notAfter }),
         (e: any) => e.code === 'quote:expired');
     } finally { Date.now = realNow; }
-    assert.equal(signed, 0, 'not signed');
-    assert.deepEqual(j.lines(), [], 'nothing journaled or broadcast');
+    assert.ok(signed <= 1, 'a signature at most (it initiates nothing)');
+    assert.deepEqual([n.calls.rebroadcast, j.lines()], [[], []], 'nothing broadcast or journaled');
   });
 });
 
 describe('a deadline-bearing send reaches a node before its deadline or not at all', () => {
-  it('a slow block-number read before signing: the deadline is checked after it, so nothing is signed or broadcast', async () => {
+  it('a slow block-number read: the deadline is checked after it, so nothing is broadcast or journaled', async () => {
     const j = new TxJournal(), n = node({ head: 12n, receipts: {}, countAt: () => 5 });
     let clock = 1_000_000, signed = 0, broadcast = 0;
     const start = clock;
@@ -144,7 +144,51 @@ describe('a deadline-bearing send reaches a node before its deadline or not at a
       await assert.rejects(new Tx(c as any, true, j).send('agent', 'rebalance', { address: FROM, abi: [{ type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'nonpayable' }], functionName: 'f', notAfter: start + 30_000 }),
         (e: any) => e.code === 'quote:expired');
     } finally { Date.now = realNow; }
-    assert.deepEqual([signed, broadcast, j.lines().length], [0, 0, 0]);
+    assert.ok(signed <= 1);
+    assert.deepEqual([broadcast, j.lines().length], [0, 0]);
+  });
+});
+
+describe('reconcile: a price-dependent send no node acknowledged is cancelled after its deadline, never offered again', () => {
+  const setup = (status: 'signed' | 'submitted') => {
+    const j = journalWith(5, 10n);
+    if (status === 'submitted') j.add({ chainId: 133, hash: OURS, role: 'agent', label: 'pull', nonce: 5, from: FROM, status: 'submitted' });
+    const line = j.lines()[0] as any; line.notAfter = 1_000; // (journalWith's line, given a deadline long past)
+    const n = node({ head: 12n, receipts: {}, countAt: () => 5 });
+    const signedReqs: any[] = [];
+    const wallet = { account: { address: FROM }, chain: {}, prepareTransactionRequest: async (r: any) => r,
+      signTransaction: async (r: any) => { signedReqs.push(r); return serializeTransaction({ ...r, chainId: 133, type: 'eip1559' }, { r: `0x${'03'.repeat(32)}`, s: `0x${'04'.repeat(32)}`, yParity: 0 }); } };
+    return { j, n, signedReqs, c: { ...n.c, wallet: async () => wallet } as unknown as Clients };
+  };
+  it('never acknowledged and unknown: a zero-value send to itself at its nonce, above its fee, journaled as its cancellation', async () => {
+    const { j, n, signedReqs, c } = setup('signed');
+    await new Tx(c, true, j).reconcile();
+    assert.ok(!n.calls.rebroadcast.includes(RAW), 'the expired bytes are not offered again');
+    assert.equal(signedReqs.length, 1);
+    const [cx] = signedReqs;
+    assert.deepEqual([cx.to, cx.value, cx.nonce, cx.maxFeePerGas > 1n], [FROM, 0n, 5, true]);
+    const cancel = j.lines().find((l) => l.cancels === OURS)!;
+    assert.ok(cancel && n.calls.rebroadcast.length === 1, 'the cancellation is journaled and broadcast');
+    await new Tx(c, true, j).reconcile(); // a second pass sends no second cancellation
+    assert.equal(signedReqs.length, 1);
+  });
+  it('acknowledged before its deadline and dropped since: the same bytes are offered again (not a new initiation)', async () => {
+    const { j, n, signedReqs, c } = setup('submitted');
+    await new Tx(c, true, j).reconcile();
+    assert.deepEqual([n.calls.rebroadcast, signedReqs.length], [[RAW], 0]);
+  });
+});
+
+describe('journal: one mined transaction can settle two of ours', () => {
+  it('a send and our cancellation of it, both at the nonce another transaction took: both replaced, nothing open, the miner counted once', () => {
+    const j = new TxJournal(), base = { chainId: 133, role: 'agent', nonce: 5, from: FROM };
+    j.add({ ...base, hash: '0x0a', label: 'pull', status: 'submitted' });
+    j.add({ ...base, hash: '0x0b', label: 'cancel: pull', status: 'submitted', cancels: '0x0a' });
+    j.add({ ...base, hash: '0x0c', label: 'pull (replaced at nonce 5)', status: 'success', gasWei: '9', replaces: '0x0a', replacement: 'replaced' });
+    j.add({ ...base, hash: '0x0c', label: 'cancel: pull (replaced at nonce 5)', status: 'success', gasWei: '9', replaces: '0x0b', replacement: 'replaced' });
+    const by = Object.fromEntries(j.latest().map((l) => [l.hash, [l.status, l.by ?? null]]));
+    assert.deepEqual(by, { '0x0a': ['replaced', '0x0c'], '0x0b': ['replaced', '0x0c'], '0x0c': ['success', null] });
+    assert.deepEqual([j.pending(133).length, j.receipts().map((l) => l.hash)], [0, ['0x0c']]);
   });
 });
 

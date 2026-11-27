@@ -51,10 +51,10 @@ export class Tx {
     const nonce = await this.c.pub.getTransactionCount({ address: from, blockTag: 'pending' });
     const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, ...call, nonce } as any);
     const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
-    // every read above can be slow: the deadline is checked after the last of them; from here to the first
-    // broadcast there is only local work (signing, one journal line)
+    const raw = await w.signTransaction(req as any); // (viem asks the node for the chain id here: a round trip)
+    // every request above can be slow: the deadline is checked after the last of them; from here to the first
+    // broadcast there is only one journal line. A signature that is never sent initiates nothing.
     if (notAfter !== undefined && Date.now() > notAfter) throw new CodedError('quote:expired');
-    const raw = await w.signTransaction(req as any);
     const hash = keccak256(raw);
     const base = { chainId: this.c.net.chainId, hash, role, label, nonce, from, ...(refusal ? { refusal } : {}), ...(notAfter !== undefined ? { notAfter } : {}) };
     this.journal.add({ ...base, status: 'signed', raw, sentBlock });
@@ -148,6 +148,22 @@ export class Tx {
     return (blk.transactions.find((x: any) => x.from.toLowerCase() === from.toLowerCase() && x.nonce === nonce) as unknown as Mined) ?? null;
   }
 
+  /// A zero-value send to itself at `l`'s nonce, above its fee, so `l` can never mine. Journaled like any send
+  /// (`cancels` names `l`); when it mines, `l` settles as replaced by it (cancelled) through settleAt.
+  private async cancel(l: JournalLine): Promise<void> {
+    const w = await this.c.wallet(l.role as Role);
+    const ours = parseTransaction(l.raw as Hex);
+    const fee = (x?: bigint) => (x ?? 0n) * 2n;
+    const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, to: l.from as Address, value: 0n, nonce: l.nonce!, gas: 21_000n,
+      ...(ours.maxFeePerGas !== undefined ? { maxFeePerGas: fee(ours.maxFeePerGas), maxPriorityFeePerGas: fee(ours.maxPriorityFeePerGas) } : { gasPrice: fee(ours.gasPrice) }) } as any);
+    const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
+    const raw = await w.signTransaction(req as any);
+    const base = { chainId: this.c.net.chainId, hash: keccak256(raw), role: l.role, label: `cancel: ${l.label} (its price expired before any node had it)`, nonce: l.nonce, from: l.from, cancels: l.hash };
+    this.journal.add({ ...base, status: 'signed', raw, sentBlock });
+    await this.broadcast(raw);
+    this.journal.add({ ...base, status: 'submitted' });
+  }
+
   /// Settle every journaled transaction not yet settled on this chain: by its own receipt, or by whatever mined
   /// at its nonce instead. Nothing else settles one: while its nonce is unused, a node that does not know it
   /// proves nothing (another node may still mine it), so its signed bytes are broadcast again and it stays
@@ -172,8 +188,13 @@ export class Tx {
         throw e;
       });
       // unknown here and its nonce unused: offer the same signed bytes again (an error, e.g. "already known" or
-      // a nonce that just got used, settles nothing either way; the next pass looks again)
-      if (!known && l.raw) await this.broadcast(l.raw as Hex).catch(() => undefined);
+      // a nonce that just got used, settles nothing either way; the next pass looks again). A price-dependent
+      // send no node ever acknowledged is not offered after its deadline: it is cancelled at its nonce instead.
+      if (!known && l.raw) {
+        const expired = l.notAfter !== undefined && Date.now() > l.notAfter && l.status === 'signed';
+        if (!expired) await this.broadcast(l.raw as Hex).catch(() => undefined);
+        else if (!this.journal.lines().some((x) => x.cancels?.toLowerCase() === l.hash.toLowerCase())) await this.cancel(l).catch(() => undefined);
+      }
       open.push(l);
     }
     return open;
