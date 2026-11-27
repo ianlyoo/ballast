@@ -1,9 +1,10 @@
-// Every number the README shows, computed from the run files and written between its <!-- fig:NAME --> markers.
-// Nothing here is typed by hand: rerun it after a run and commit the README it writes.
+// The README's measured figures: each <!-- fig:NAME --> block below is written from the run files (and the
+// checked-in inputs named in it), so nothing inside a block is typed by hand. CHECK=1 compares those blocks
+// only; the prose outside them is not checked and carries no measurement (code constants, run commands).
 //   npx tsx scripts/figures.ts            (RUN=runs/testnet-3 FORK_RUN=runs/testnet-3-fork; CHECK=1 fails if stale)
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatEther } from 'viem';
+import { formatEther, parseEther } from 'viem';
 import { TxJournal } from '../src/journal.js';
 
 const RUN = process.env.RUN ?? 'runs/testnet-3';
@@ -32,7 +33,7 @@ const allFees = fees(roles), agentFees = fees(['agent']);
 const gasUnits = settled.reduce((a, l) => a + BigInt(l.gasUsed ?? 0), 0n);
 const times = settled.map((l) => l.t).sort();
 
-const outlayGap = BigInt(Math.round(Number(summary.ownerHskSpent) * 1e18)) - fees(['owner']);
+const outlayGap = parseEther(summary.ownerHskSpent) - fees(['owner']); // the decimal string, to the wei
 const run = [
   `\`${RUN}/\` (${kst(times[0])}–${kst(times.at(-1)!).slice(11)} KST): ${settled.length} transactions with receipts (${settled.filter((l) => l.status !== 'success').length} refused on chain, kept), ${(Number(gasUnits) / 1e6).toFixed(2)}M gas. Vault [\`${short(world.vault)}\`](${EXPLORER}/address/${world.vault}).`,
   '',
@@ -97,9 +98,10 @@ const label = (r: any) => r.screen ?? (r.decision === 'TRADE' ? 'OPPORTUNITY' : 
 const opp = wrows.filter((r) => label(r) === 'OPPORTUNITY'), none = wrows.filter((r) => label(r) === 'NONE');
 const firstScreen = wrows.find((r) => r.screen);
 const gaps = wrows.map((r) => r.gapBps);
+const sizes = [...new Set(wrows.filter((r) => r.atSize).map((r) => r.atSize.usd))];
 const lastNone = none.at(-1);
 const watch = [
-  `${wrows.length} checks from ${wrows[0].t.slice(0, 16)}Z to ${wrows.at(-1).t.slice(0, 16)}Z (mainnet blocks ${wrows[0].block}–${wrows.at(-1).block}). The pool sat ${Math.min(...gaps)} to ${Math.max(...gaps)} bps from the exchange price. **${opp.length}** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **${none.length}** did not (NONE).`,
+  `${wrows.length} checks from ${wrows[0].t.slice(0, 16)}Z to ${wrows.at(-1).t.slice(0, 16)}Z (mainnet blocks ${wrows[0].block}–${wrows.at(-1).block}). The pool sat ${Math.min(...gaps)} to ${Math.max(...gaps)} bps from the exchange price. **${opp.length}** checks found a gap past fee + buffer with a positive edge at ${sizes.join(' / ')} USDT after gas (OPPORTUNITY); **${none.length}** did not (NONE).`,
   lastNone ? `The latest NONE: ${lastNone.t.slice(0, 16)}Z, block ${lastNone.block}: ${lastNone.why}.` : 'No check so far has found the pool inside fee + buffer; none is shown.',
   firstScreen ? `Rows before ${firstScreen.t.slice(0, 16)}Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.` : '',
 ].filter(Boolean).join(' ');
@@ -116,8 +118,12 @@ const tapeText = `On that pool, mainnet blocks ${wk.fromBlock}–${wk.toBlock} (
 const dep = json('runs/mainnet-deploy-estimate.json');
 const deploy = `The mainnet deploy, priced by the dry run on ${dep.at.slice(0, 10)} (mainnet block ${dep.block}, \`runs/mainnet-deploy-estimate.json\`): ${(Number(dep.gas) / 1e6).toFixed(2)}M gas at ${(Number(dep.gasPriceWei) / 1e9).toFixed(0)} gwei = **${Number(dep.hsk).toFixed(2)} HSK**.`;
 
+// ---------------------------------------------------------------- the superseded run the round-1 review read
+const t2 = new TxJournal('runs/testnet-2/journal.jsonl').latest().filter((l) => l.status !== 'submitted');
+const earlier = `**Earlier runs, superseded.** \`runs/testnet-2/\` is the run the first review read (before its fixes); its files are unchanged except \`journal.jsonl\`, rebuilt from its ${t2.length} receipts by \`scripts/receipts.ts\`. \`runs/testnet-1/\` predates the design verdict. Both are kept as evidence, not as results.`;
+
 // ---------------------------------------------------------------- write
-const blocks: Record<string, string> = { pairs, tape: tapeText, deploy, run, decisions, results, fork, gate, watch };
+const blocks: Record<string, string> = { pairs, tape: tapeText, deploy, run, decisions, results, fork, earlier, gate, watch };
 let readme = readFileSync('README.md', 'utf8');
 for (const [name, body] of Object.entries(blocks)) {
   const re = new RegExp(`(<!-- fig:${name} -->\\n)[\\s\\S]*?(\\n<!-- /fig:${name} -->)`);

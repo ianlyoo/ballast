@@ -86,7 +86,7 @@ The position NFT is not burned on close; it stays as the record.
 `runs/testnet-3/` (2026-11-27 15:46–16:12 KST): 80 transactions with receipts (2 refused on chain, kept), 22.66M gas. Vault [`0x52b1…ffa6`](https://testnet-explorer.hskchain.net/address/0x52b1113ff8e357960e0fd986c106b7d668e6ffa6).
 
 - **Network fees**, every receipt in `journal.jsonl` summed once: **0.022679500844 HSK**; of that, the agent key's own: **0.004701441745 HSK** (agent 0.004701441745 · keeper 0.000297955658 · lp 0.000646321676 · owner 0.012053766725 · taker 0.00498001504).
-- **Owner cash outlay**, the owner key's balance change over the run: 0.021110363152512485 HSK; its own fees were 0.012053766725 HSK, and the other 0.009056596427512484 HSK went to the other keys as gas money (still held by them or spent as their fees above). It is shown apart because it is not a cost of the strategy.
+- **Owner cash outlay**, the owner key's balance change over the run: 0.021110363152512485 HSK; its own fees were 0.012053766725 HSK, and the other 0.009056596427512485 HSK went to the other keys as gas money (still held by them or spent as their fees above). It is shown apart because it is not a cost of the strategy.
 - **What was played:** 12 real Gate HSK/USDT 4‑hour closes (2026-11-25T04:00Z to 2026-11-27T00:00Z, a 44‑hour span, one tick each), then the labelled scripted and synthetic steps (18 steps in all); 28 real mainnet swaps (28 distinct) replayed as the flow, from mainnet blocks 30677124–30690477.
 <!-- /fig:run -->
 
@@ -127,7 +127,9 @@ A maker in a crash ends up holding more of the falling token, which is why "vs h
 The same script on a fork of HSK testnet (`runs/testnet-3-fork/`, same code) ended at $2,781.12 against $2,780.64 here (−$0.48); before the crash $3,201.04 against $3,201.04 (+$0.00). Both runs made the same 20 decisions in the same order (rebalance, hold, owner, refused, exit, stopOut, keeper); the differences in value come from block timing (TWAP windows, fee accrual).
 <!-- /fig:fork -->
 
-**Earlier runs, superseded.** `runs/testnet-2/` is the run the review read (before these fixes); its files are unchanged except `journal.jsonl`, rebuilt from its 76 receipts by `scripts/receipts.ts`. `runs/testnet-1/` predates the design verdict. Both are kept as evidence, not as results.
+<!-- fig:earlier -->
+**Earlier runs, superseded.** `runs/testnet-2/` is the run the first review read (before its fixes); its files are unchanged except `journal.jsonl`, rebuilt from its 76 receipts by `scripts/receipts.ts`. `runs/testnet-1/` predates the design verdict. Both are kept as evidence, not as results.
+<!-- /fig:earlier -->
 
 ### Gate 1: a reconciled exit on a pinned fork (`runs/gate1.json`)
 
@@ -150,7 +152,7 @@ This gate found a real bug: with a price limit the router can spend less than it
 
 ### Read‑only mainnet opportunity screen (`runs/mainnet-watch/`)
 
-`scripts/mainnet-watch.ts` compares the real WHSK/USDT pool with the exchange price every five minutes. Each check records the exchange price, the pool's spot and TWAP, a QuoterV2 quote for 100 USDT each way at the same block, and the gas price. It **sends nothing**. It is a screen, not the desk: it shares only the desk's gap threshold (fee + buffer) and checks the edge at a fixed size after the gas of the direction it picked. The desk would also weigh its inventory, risk settings and mandate, so an OPPORTUNITY row does not show that the desk would trade.
+`scripts/mainnet-watch.ts` compares the real WHSK/USDT pool with the exchange price every five minutes. Each check records the exchange price, the pool's spot and TWAP, a QuoterV2 quote for a fixed USDT size each way at the same block (the size is in each row and in the figures below), and the gas price. It **sends nothing**. It is a screen, not the desk: it shares only the desk's gap threshold (fee + buffer) and checks the edge at a fixed size after the gas of the direction it picked. The desk would also weigh its inventory, risk settings and mandate, so an OPPORTUNITY row does not show that the desk would trade.
 
 <!-- fig:watch -->
 50 checks from 2026-11-27T04:28Z to 2026-11-27T08:29Z (mainnet blocks 30703285–30710527). The pool sat 41 to 147 bps from the exchange price. **49** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **1** did not (NONE). The latest NONE: 2026-11-27T08:19Z, block 30710225: pool is 41 bps below exchanges, inside fee 30 + buffer 20 bps. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
@@ -203,7 +205,8 @@ npx tsx scripts/make-tape.ts
 npx tsx scripts/mainnet-watch.ts
 npx tsx scripts/testnet-pairs.ts
 
-# every number in this README: regenerated from the run files (CHECK=1 fails if the README is stale)
+# the measured figures (the <!-- fig:… --> blocks) regenerated from the run files; CHECK=1 fails if a block is stale.
+# Prose outside the blocks is not checked and holds no measurements, only code constants and commands.
 npx tsx scripts/figures.ts
 
 # mainnet deploy: price it (sends nothing), then deploy
