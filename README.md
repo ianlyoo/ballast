@@ -143,7 +143,7 @@ The same script on a fork of HSK testnet (`runs/testnet-3-fork/`, same code) end
 Replay: `FORK_BLOCK=36282525 npx hardhat node --port 8545`, then `RPC_URL=http://127.0.0.1:8545 npx tsx --test test/gate1.test.ts`.
 
 <!-- fig:gate -->
-Last run 2026-11-27T06:43Z on a fork of chain 133 pinned at block 36282525. The fill: mainnet block 30677124, 15.00 USDT. The exit sale was signed with a limit 800 ticks below the TWAP (tick -302377); the pool ended at tick -302377, and it sold 15282.2 of the 29621.7 mWHSK it held. The rest stays as inventory, counted at $1,147.16.
+Last run 2026-11-27T07:28Z on a fork of chain 133 pinned at block 36282525. The fill: mainnet block 30677124, 15.00 USDT. The exit sale was signed with a limit 800 ticks below the TWAP (tick -302377); the pool ended at tick -302377, and it sold 15282.2 of the 29621.7 mWHSK it held. The rest stays as inventory, counted at $1,147.16.
 <!-- /fig:gate -->
 
 This gate found a real bug: with a price limit the router can spend less than it was given, and the vault's `Swapped` event reported the amount asked for. The vault now reports what actually left it.
@@ -153,7 +153,7 @@ This gate found a real bug: with a price limit the router can spend less than it
 `scripts/mainnet-watch.ts` compares the real WHSK/USDT pool with the exchange price every five minutes. Each check records the exchange price, the pool's spot and TWAP, a QuoterV2 quote for 100 USDT each way at the same block, and the gas price. It **sends nothing**. It is a screen, not the desk: it shares only the desk's gap threshold (fee + buffer) and checks the edge at a fixed size after the gas of the direction it picked. The desk would also weigh its inventory, risk settings and mandate, so an OPPORTUNITY row does not show that the desk would trade.
 
 <!-- fig:watch -->
-37 checks from 2026-11-27T04:28Z to 2026-11-27T07:24Z (mainnet blocks 30703285–30708567). The pool sat 74 to 112 bps from the exchange price. **37** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **0** did not (NONE). No check so far has found the pool inside fee + buffer; none is shown. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
+38 checks from 2026-11-27T04:28Z to 2026-11-27T07:29Z (mainnet blocks 30703285–30708717). The pool sat 74 to 132 bps from the exchange price. **38** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **0** did not (NONE). No check so far has found the pool inside fee + buffer; none is shown. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
 <!-- /fig:watch -->
 
 ## What is staged
