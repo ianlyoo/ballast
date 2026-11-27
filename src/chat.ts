@@ -94,7 +94,7 @@ export class Chat {
         return { intent, reply: last ? `Last decision (${last.kind}, ${last.t.slice(11, 19)} UTC): ${last.reason}${last.txs?.length ? ` Receipts: ${last.txs.map((t) => t.link).join(' ')}` : ''}` : 'No decision yet.' };
       }
       case 'status': {
-        const snap = await this.desk.snapshot(fair, this.desk.feed.sigma1m());
+        const snap = await this.desk.snapshot(fair);
         const st = snap.state, d0 = 10 ** st.dec0, d1 = 10 ** st.dec1;
         const hsk = (x0: bigint, x1: bigint) => (this.w.hskIsToken0 ? Number(x0) / d0 : Number(x1) / d1);
         const usdt = (x0: bigint, x1: bigint) => (this.w.hskIsToken0 ? Number(x1) / d1 : Number(x0) / d0);

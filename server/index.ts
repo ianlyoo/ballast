@@ -33,7 +33,7 @@ const tx = new Tx(c, false, new TxJournal(join(worldDir, 'desk-journal.jsonl'), 
 const ledger = new Ledger(process.env.LEDGER ?? join(worldDir, 'desk-ledger.jsonl'), [join(worldDir, 'ledger.jsonl')]);
 let feed: FairFeed;
 if (process.env.PATH_FILE) feed = ReplayFeed.fromFile(process.env.PATH_FILE);
-else { const f = new LiveFeed(); await f.seedHistory(); feed = f; }
+else feed = new LiveFeed();
 // the owner's settings for this vault, as last confirmed (by the run or by this server), before the first tick
 const store = new SettingsStore(join(worldDir, 'settings.json'), net.chainId, w.vault);
 const saved = store.load();
@@ -74,7 +74,7 @@ const usdRange = (lo: number, hi: number) => {
 };
 
 async function state(session: string) {
-  last = await desk.snapshot(fair, feed.sigma1m());
+  last = await desk.snapshot(fair);
   const s = last.state;
   const m = s.mandate as Mandate;
   const [stopLo, stopHi] = usdRange(m.stopLower, m.stopUpper);

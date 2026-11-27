@@ -63,7 +63,7 @@ const m = (await c.pub.readContract({ address: w.vault, abi: V, functionName: 'g
 const wait = Math.max(Number(m.minInterval), Number(m.twapWindow)) + 2;
 await pass(wait); // the new pool's TWAP needs one full window of history before the vault will act
 
-const feed = new ReplayFeed(path.steps, path.history);
+const feed = new ReplayFeed(path.steps);
 const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
   feed, ledger, { ...DEFAULT_SETTINGS }, tx, new SettingsStore(`${runDir}/settings.json`, net.chainId, w.vault)); // the server resumes from it
 const chat = new Chat(c, tx, desk, w, await parserFromEnv());
@@ -109,7 +109,7 @@ for (let i = 0; i < path.steps.length; i++) {
     const lo = Math.floor(spot / w.spacing) * w.spacing;
     await pass(wait);
     await refuse('agent tries a range narrower than the mandate', 'rebalance', [noRebalance({ closeCurrent: true, mintNew: true, tickLower: lo, tickUpper: lo + w.spacing, amount0Desired: 1n, amount1Desired: 1n })]);
-    beforeStress = await desk.snapshot(s.price, feed.sigma1m());
+    beforeStress = await desk.snapshot(s.price);
     await feed.next();
     continue;
   }
@@ -136,7 +136,7 @@ for (let i = 0; i < path.steps.length; i++) {
 if (await c.pub.readContract({ address: w.vault, abi: V, functionName: 'stopped' })) await refuse('agent tries to quote again after the stop', 'rebalance', [noRebalance({ mintNew: true, tickLower: -60, tickUpper: 60, amount0Desired: 1n, amount1Desired: 1n })]);
 
 const last = path.steps[path.steps.length - 1].price;
-const end = await desk.snapshot(last, feed.sigma1m());
+const end = await desk.snapshot(last);
 const gas1 = await c.pub.getBalance({ address: owner });
 const view = (s: Snapshot) => {
   const [hsk, usd] = w.hskIsToken0 ? [s.state.bal0, s.state.bal1] : [s.state.bal1, s.state.bal0];

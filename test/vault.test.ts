@@ -35,7 +35,7 @@ const usdPerHsk = async () => {
 };
 function desk(path: number[]) {
   return new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
-    new ReplayFeed(path.map((price) => ({ price })), Array(30).fill(FAIR)), new Ledger('/tmp/ballast-test-ledger.jsonl'), { ...DEFAULT_SETTINGS }, tx);
+    new ReplayFeed(path.map((price) => ({ price }))), new Ledger('/tmp/ballast-test-ledger.jsonl'), { ...DEFAULT_SETTINGS }, tx);
 }
 
 describe('BallastVault on an HSK testnet fork', () => {

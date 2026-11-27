@@ -75,7 +75,6 @@ async function once() {
 }
 
 const every = Number(process.env.WATCH_EVERY_SEC ?? 300) * 1000;
-await feed.seedHistory().catch(() => undefined);
 for (;;) {
   try { await once(); } catch (e) { console.error(`${new Date().toISOString()} skipped: ${(e as Error).message.slice(0, 200)}`); }
   if (process.env.WATCH_ONCE === '1') break;

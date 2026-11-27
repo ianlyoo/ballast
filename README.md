@@ -53,7 +53,7 @@ The position NFT is not burned on close; it stays as the record.
 
 | Track 1 asks for… | Where in Ballast |
 |---|---|
-| monitor markets | `src/market.ts`: live HashKey Global and Gate prices (median; refuses if they disagree by more than 1%), 1‑minute volatility |
+| monitor markets | `src/market.ts`: live HashKey Global and Gate prices (median; refuses if they disagree by more than 1%) |
 | analyze on‑chain data | `src/desk.ts`: pool `slot0`, the vault's TWAP (`observe`), position liquidity, fees owed (simulated `collect`); `scripts/mainnet-watch.ts`: the real mainnet pool, quoted at size through QuoterV2 |
 | identify signals | `src/policy.ts`: pool‑vs‑exchange gap against fee + buffer, range drift, loss against holding, the gas reserve |
 | execute orders autonomously | `src/desk.ts` calls `vault.rebalance` (close → inventory trade → mint), `pullLiquidity` and `exitSwap` through the real HSKSwap position manager and router |

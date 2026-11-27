@@ -56,7 +56,7 @@ describe('mainnet fork: Ballast on the real HSKSwap WHSK/USDT pool', () => {
     const s0 = await read<readonly [bigint, number]>(pool, poolAbi, 'slot0');
     const poolUsd = 1.0001 ** s0[1] * 1e12; // token0 WHSK (18), token1 USDT (6)
     const start = { amount0: await bal(whsk, vault), amount1: await bal(usdt, vault) };
-    const desk = new Desk(c, { vault, hskIsToken0: true, start, startFair: poolUsd }, new ReplayFeed([{ price: poolUsd }], Array(30).fill(poolUsd)),
+    const desk = new Desk(c, { vault, hskIsToken0: true, start, startFair: poolUsd }, new ReplayFeed([{ price: poolUsd }]),
       new Ledger(`/tmp/ballast-mainnet-fork-${Date.now()}.jsonl`), { ...DEFAULT_SETTINGS }, tx);
     const { action } = await desk.tick();
     assert.equal(action.kind, 'rebalance');

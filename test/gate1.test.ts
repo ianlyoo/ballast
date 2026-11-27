@@ -46,7 +46,7 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
     w = await deployDemo(c, tx, DEMO_DEFAULTS(FAIR));
     await warp(c, 120); // the new pool's TWAP needs one window of history
     desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
-      new ReplayFeed([{ price: FAIR }, { price: FAIR }], Array(30).fill(FAIR)), new Ledger(`/tmp/ballast-gate1-${Date.now()}.jsonl`), { ...DEFAULT_SETTINGS }, tx);
+      new ReplayFeed([{ price: FAIR }, { price: FAIR }]), new Ledger(`/tmp/ballast-gate1-${Date.now()}.jsonl`), { ...DEFAULT_SETTINGS }, tx);
   });
 
   it('the desk quotes through the real position manager (one inventory trade, one mint)', async () => {
@@ -63,7 +63,7 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
     const sw = tape.excerpt.swaps.find((s: any) => BigInt(s.amount1) > 0n); // a real buy of WHSK, at its real size
     await takerReplay(c, tx, w, sw);
     report.fill = { mainnetBlock: sw.block, mainnetTx: sw.link, usdtIn: Number(sw.amount1) / 1e6 };
-    beforePull = await desk.snapshot(FAIR, 0.002);
+    beforePull = await desk.snapshot(FAIR);
     assert.ok(beforePull.state.position!.fees0 + beforePull.state.position!.fees1 > 0n, 'fees owed after the fill');
   });
 
@@ -136,7 +136,7 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
       assert.equal(transfersOut[i], sum.minted[i] + sum.swappedIn[i], `token${i}: transfers out = mints + swap inputs`);
       assert.equal(held[i], transfersIn[i] - transfersOut[i], `token${i}: balance = receipts, to the wei`);
     }
-    const snap = await desk.snapshot(FAIR, 0.002);
+    const snap = await desk.snapshot(FAIR);
     // the gas in the final mark: every agent send in this gate (the desk's quote and the direct pull/sale), once each
     const agentWei = await agentGasOnChain(c, tx);
     assert.ok(Math.abs(snap.gasUsd - (Number(agentWei) / 1e18) * FAIR) < 1e-12, 'final mark gas = agent receipts on chain');

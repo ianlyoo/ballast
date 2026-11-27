@@ -16,8 +16,9 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = { sizePct: 60, intervalSec: 60, risk: 'medium', lossLimitPct: 3, tradeBufferBps: 20, paused: false };
 
-/// Range half-width in units of the expected move over one hour: tighter = more fees, more exposure.
-export const RISK_K: Record<Risk, number> = { low: 4, medium: 2.5, high: 1.5 };
+/// Range half-width in ticks for each risk setting (fixed, no volatility model): tighter = more fees, more exposure.
+/// 400 ticks is about ±4% around the exchange price.
+export const RISK_HALF_WIDTH: Record<Risk, number> = { low: 700, medium: 400, high: 240 };
 
 export interface Mandate {
   maxAmount0: bigint; maxAmount1: bigint; maxSwapIn0: bigint; maxSwapIn1: bigint;
@@ -27,7 +28,6 @@ export interface Mandate {
 
 export interface DeskState {
   fair: number; // USDT per HSK
-  sigma1m: number;
   spotTick: number;
   twapTick: number;
   poolPrice: number; // USDT per HSK
@@ -62,10 +62,9 @@ export function tickForUsdPrice(s: Pick<DeskState, 'hskIsToken0' | 'dec0' | 'dec
   return s.hskIsToken0 ? tickAtPrice(usdPerHsk, s.dec0, s.dec1) : tickAtPrice(1 / usdPerHsk, s.dec0, s.dec1);
 }
 
-export function rangeFor(s: DeskState, settings: Settings, widthScale = 1): { tickLower: number; tickUpper: number; halfWidth: number } {
+export function rangeFor(s: DeskState, settings: Settings): { tickLower: number; tickUpper: number; halfWidth: number } {
   const center = tickForUsdPrice(s, s.fair);
-  const sigmaHour = Math.max(s.sigma1m, 0.0005) * Math.sqrt(60); // floor: 0.05% a minute
-  let half = Math.round((RISK_K[settings.risk] * sigmaHour * widthScale) / Math.log(1.0001));
+  let half = RISK_HALF_WIDTH[settings.risk];
   half = Math.max(half, Math.ceil(s.mandate.minWidth / 2), s.spacing);
   half = Math.min(half, Math.floor(s.mandate.maxWidth / 2));
   let tickLower = alignTick(center - half, s.spacing, 'down');
@@ -83,7 +82,7 @@ export function decide(s: DeskState, settings: Settings): Action {
   const gapBps = Math.round(((s.fair - s.poolPrice) / s.fair) * 10000); // > 0: pool cheaper than exchanges
   const facts: Record<string, unknown> = {
     fair: s.fair, poolPrice: s.poolPrice, gapBps, fairTick, spotTick: s.spotTick, twapTick: s.twapTick,
-    sigma1m: Number(s.sigma1m.toFixed(5)), lossVsHoldPct: Number(s.lossVsHoldPct.toFixed(3)),
+    lossVsHoldPct: Number(s.lossVsHoldPct.toFixed(3)),
     position: s.position ? { tickLower: s.position.tickLower, tickUpper: s.position.tickUpper } : null,
   };
 

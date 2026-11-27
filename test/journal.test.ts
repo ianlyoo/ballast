@@ -27,7 +27,7 @@ const journalFile = join(dir, 'journal.jsonl');
 let w: World;
 const automine = (on: boolean) => c.pub.request({ method: 'evm_setAutomine' as any, params: [on] as any });
 const deskOn = (tx: Tx) => new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
-  new ReplayFeed(Array(10).fill({ price: FAIR }), Array(30).fill(FAIR)), new Ledger(join(dir, 'ledger.jsonl')), { ...DEFAULT_SETTINGS }, tx);
+  new ReplayFeed(Array(10).fill({ price: FAIR })), new Ledger(join(dir, 'ledger.jsonl')), { ...DEFAULT_SETTINGS }, tx);
 
 describe('transaction journal: timeout and restart', () => {
   let saleHash: string;
@@ -78,7 +78,7 @@ describe('transaction journal: timeout and restart', () => {
       onChain += rc.gasUsed * rc.effectiveGasPrice;
     }
     assert.equal(tx.journal.gasWei(c.net.chainId, ['agent']), onChain);
-    const snap = await desk.snapshot(FAIR, 0.002);
+    const snap = await desk.snapshot(FAIR);
     assert.ok(Math.abs(snap.gasUsd - (Number(onChain) / 1e18) * FAIR) < 1e-12, 'the mark includes every agent receipt');
   });
 });

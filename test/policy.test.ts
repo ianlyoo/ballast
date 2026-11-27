@@ -9,7 +9,7 @@ const base = (o: Partial<DeskState> = {}): DeskState => {
   const s = { hskIsToken0: false, dec0: 6, dec1: 18 };
   const t = tickForUsdPrice(s, 0.08);
   return {
-    fair: 0.08, sigma1m: 0.002, spotTick: t, twapTick: t, poolPrice: 0.08, ...s, spacing: 60, feeBps: 30,
+    fair: 0.08, spotTick: t, twapTick: t, poolPrice: 0.08, ...s, spacing: 60, feeBps: 30,
     bal0: 800_000_000n, bal1: 10_000n * 10n ** 18n, position: null, lossVsHoldPct: 0,
     mandate: { maxAmount0: 10n ** 12n, maxAmount1: 10n ** 24n, maxSwapIn0: 10n ** 12n, maxSwapIn1: 10n ** 24n, minWidth: 120, maxWidth: 2000,
       maxSpotTwapGap: 400, maxSwapMove: 800, stopLower: t - 1500, stopUpper: t + 1500, minInterval: 60, twapWindow: 60 },

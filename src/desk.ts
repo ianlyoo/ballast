@@ -52,7 +52,7 @@ export class Desk {
   /// (its decisions and the refused orders it was made to try; they cost gas too).
   private gasWeiSpent(): bigint { return this.tx.journal.gasWei(this.c.net.chainId, ['agent']); }
 
-  async snapshot(fair: number, sigma1m: number, priceAt = Math.floor(Date.now() / 1000)): Promise<Snapshot> {
+  async snapshot(fair: number, priceAt = Math.floor(Date.now() / 1000)): Promise<Snapshot> {
     const v = this.cfg.vault;
     const [pool, npm, token0, token1, tokenId, stopped, paused, last] = await Promise.all([
       this.read<Address>(v, this.vaultAbi, 'pool'), this.read<Address>(v, this.vaultAbi, 'positionManager'),
@@ -104,7 +104,7 @@ export class Desk {
     const vsHoldPct = holdUsd > 0 ? (vsHoldUsd / holdUsd) * 100 : 0;
     const riskUsd = hskOf(bal0, bal1) * fair;
     const state: DeskState = {
-      fair, sigma1m, spotTick: slot0[1], twapTick, poolPrice, hskIsToken0: this.cfg.hskIsToken0, dec0, dec1, spacing,
+      fair, spotTick: slot0[1], twapTick, poolPrice, hskIsToken0: this.cfg.hskIsToken0, dec0, dec1, spacing,
       feeBps: fee / 100, bal0, bal1, position, lossVsHoldPct: -vsHoldPct, mandate, stopped, paused,
       secondsSinceRebalance: Number(block.timestamp - last),
       gasLeftWei, gasReserveWei: EXIT_GAS_UNITS * fees.maxFeePerGas, sendCostWei: REBALANCE_GAS_LIMIT * fees.maxFeePerGas, riskUsd,
@@ -125,7 +125,7 @@ export class Desk {
       return { action, entry: this.ledger.add({ kind: 'hold', reason: action.reason, facts: action.facts }) };
     }
     const q = await this.feed.next();
-    const snap = await this.snapshot(q.price, this.feed.sigma1m(), q.at);
+    const snap = await this.snapshot(q.price, q.at);
     let action = decide(snap.state, this.settings);
     const note = { at: q.at, fair: q.price, sources: q.sources, action: action.kind, reason: action.reason, facts: action.facts };
     const noteHash = keccak256(toBytes(JSON.stringify(note, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))));
@@ -134,7 +134,7 @@ export class Desk {
     try { reason = await this.execute(action, noteHash, snap.fees, txs); } catch (e) { error = classify(e).code; }
     if (action.kind === 'exit' && txs.length === 0 && !error) action = { kind: 'hold', reason: reason ?? action.reason, facts: action.facts };
     let after: Snapshot | null = snap;
-    if (txs.length) after = await this.snapshot(q.price, this.feed.sigma1m(), q.at).catch((e) => { error ??= classify(e).code; return null; });
+    if (txs.length) after = await this.snapshot(q.price, q.at).catch((e) => { error ??= classify(e).code; return null; });
     const nav = after ? (({ state: _s, tokenId: _t, fees: _f, ...n }) => n)(after) : undefined;
     const entry = this.ledger.add({
       kind: action.kind, reason: `${reason ?? action.reason}${error ? ` Interrupted: ${error}.` : ''}`, noteHash, txs, nav,
