@@ -90,15 +90,24 @@ function say(text, who, extra) {
   $('msgs').append(m); $('msgs').scrollTop = 1e9; return m;
 }
 
-// The session cookie is set by the one-time login link; writes also carry the session's CSRF token.
-let csrf = null;
+// No cookie: the one-time login token arrives in this page's URL fragment (never sent to any server), is
+// exchanged once for a session token, and that token lives only in this tab's sessionStorage (this origin
+// and port alone) and goes out as a bearer header that this page sets itself.
+let sid = sessionStorage.getItem('ballast_session');
 async function session() {
-  const r = await fetch('/api/session');
-  if (r.status === 401) { say('Not signed in. Open the one-time link the server wrote to .ballast/login-url on this machine.', 'bot'); return false; }
-  csrf = (await r.json()).csrf; return true;
+  const m = /^#login=([A-Za-z0-9_-]+)$/.exec(location.hash);
+  if (m) {
+    history.replaceState(null, '', '/');
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: m[1] }) });
+    if (r.ok) { sid = (await r.json()).session; sessionStorage.setItem('ballast_session', sid); }
+  }
+  if (sid && (await fetch('/api/state', { headers: auth() })).status !== 401) return true;
+  sessionStorage.removeItem('ballast_session'); sid = null;
+  say('Not signed in. Open the one-time link the server wrote to .ballast/login-url on this machine.', 'bot'); return false;
 }
+const auth = () => ({ authorization: 'Bearer ' + sid });
 async function post(url, data) {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf || '' }, body: JSON.stringify(data) });
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...auth() }, body: JSON.stringify(data) });
   return r.json();
 }
 
@@ -136,7 +145,7 @@ function bar(s) {
 }
 
 async function refresh() {
-  let s; try { s = await (await fetch('/api/state')).json(); } catch { return; }
+  let s; try { s = await (await fetch('/api/state', { headers: auth() })).json(); } catch { return; }
   if (s.error) return;
   if (s.noPrice) { $('nav').textContent = '—'; $('split').textContent = 'no exchange price yet: nothing is valued until the first quote'; return; }
   $('net').replaceChildren('HSK Chain ' + s.network + ' (' + s.chainId + ') · ', el('a', { href: s.links.vault, target: '_blank' }, 'vault ↗'), ' · ', el('a', { href: s.links.pool, target: '_blank' }, 'HSKSwap pool ↗'), ' · chat model: ' + s.chatModel);

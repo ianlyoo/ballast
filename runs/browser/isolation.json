@@ -1,0 +1,49 @@
+{
+  "ranAt": "2026-11-27T08:02:48.448Z",
+  "browser": "chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell",
+  "desk": "127.0.0.1:51684",
+  "other": "127.0.0.1:51685",
+  "signedIn": {
+    "url": "http://127.0.0.1:51684/",
+    "sessionInTab": true,
+    "session": "(withheld)",
+    "cookieOnDesk": ""
+  },
+  "deskCallsWithSession": 2,
+  "otherReceived": [
+    {
+      "path": "/",
+      "cookie": "port_probe=1",
+      "authorization": null
+    },
+    {
+      "path": "/report",
+      "cookie": "port_probe=1",
+      "authorization": null
+    }
+  ],
+  "crossOriginAttempt": {
+    "plain": "blocked: TypeError",
+    "withCredentials": "blocked: TypeError",
+    "cookieHere": "port_probe=1"
+  },
+  "deskRequestsFromOtherOrigin": [
+    {
+      "path": "/api/state",
+      "origin": "http://127.0.0.1:51685"
+    },
+    {
+      "path": "/api/state",
+      "cookie": "port_probe=1",
+      "origin": "http://127.0.0.1:51685"
+    }
+  ],
+  "checks": {
+    "the link left the address bar": true,
+    "signed in: the tab holds a session and the desk answered with it": true,
+    "no cookie on the desk origin after sign-in": true,
+    "control: the browser did carry a desk-origin cookie to the other port": true,
+    "the other service never received the session token": true,
+    "the other page could not read the desk state": true
+  }
+}

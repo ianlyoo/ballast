@@ -1,12 +1,17 @@
 // The desk's HTTP surface, apart from its wiring so it can be tested with a stub signer.
 // The server holds the owner key, so every request is treated as untrusted until it proves otherwise:
 //  - Host must be this loopback listener (defeats DNS rebinding);
-//  - a session exists only after the operator opens the one-time login link the server writes to a
-//    0600 file on this machine; the session cookie is HttpOnly and SameSite=Strict;
-//  - every write must also carry a same-origin Origin, a JSON content type and the session's CSRF token
-//    in a header, which a page on another origin can neither read nor set;
+//  - there is no cookie and no other credential a browser attaches by itself. Cookies are scoped to a host,
+//    not a port (RFC 6265 §8.5), so any other service on this loopback host could receive one. Instead the
+//    operator opens the one-time login link the server writes to a 0600 file on this machine; its token sits
+//    in the URL fragment, which the browser never sends; the page posts it once and receives a session token
+//    in the response body, kept in that tab's sessionStorage (scoped to scheme, host and port) and sent as a
+//    bearer header on every request. A page on another origin can neither read it nor make the browser send it;
+//  - every write must also carry a same-origin Origin and a JSON content type;
 //  - an on-chain confirmation names the exact pending action (id + digest), which Chat binds to the session.
 // A request that fails any check is refused before chat or the signer is reached.
+// Out of scope: a process running as the operator's own user (it can read the login file); a real deployment
+// would have the owner's own wallet sign instead of this server.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Chat } from '../src/chat.js';
@@ -48,35 +53,24 @@ class Refused extends Error { constructor(public status: number, public code: st
 export function createApp(api: DeskApi, o: AppOptions) {
   const hosts = [`127.0.0.1:${o.port}`, `localhost:${o.port}`];
   const origins = hosts.map((h) => `http://${h}`);
-  const sessions = new Map<string, { csrf: string }>(); // session id -> CSRF token
+  const sessions = new Set<string>();
   let login = token();
-  const newLogin = () => { login = token(); o.onLoginLink(`http://127.0.0.1:${o.port}/login?t=${login}`); };
+  const newLogin = () => { login = token(); o.onLoginLink(`http://127.0.0.1:${o.port}/#login=${login}`); };
   newLogin();
 
-  function cookie(req: IncomingMessage, name: string): string | undefined {
-    for (const part of (req.headers.cookie ?? '').split(';')) {
-      const [k, ...v] = part.trim().split('=');
-      if (k === name) return v.join('=');
-    }
-    return undefined;
+  /// The session is only ever the bearer header the page sets itself; cookies are ignored.
+  function session(req: IncomingMessage): string {
+    const m = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '');
+    if (!m) throw new Refused(401, 'no_session');
+    for (const s of sessions) if (same(s, m[1])) return s;
+    throw new Refused(401, 'no_session');
   }
 
-  function session(req: IncomingMessage): { sid: string; csrf: string } {
-    const sid = cookie(req, 'ballast_sid');
-    const s = sid ? sessions.get(sid) : undefined;
-    if (!sid || !s) throw new Refused(401, 'no_session');
-    return { sid, csrf: s.csrf };
-  }
-
-  /// Every check a write must pass, in order, before its body is even read.
-  function writeGuard(req: IncomingMessage): string {
+  /// Checks a write passes, in order, before its body is even read.
+  function writeGuard(req: IncomingMessage): void {
     const origin = req.headers.origin;
     if (!origin || !origins.includes(origin)) throw new Refused(403, 'bad_origin');
     if (!/^application\/json(;|$)/i.test(req.headers['content-type'] ?? '')) throw new Refused(415, 'json_only');
-    const s = session(req);
-    const sent = req.headers['x-csrf-token'];
-    if (typeof sent !== 'string' || !same(sent, s.csrf)) throw new Refused(403, 'bad_csrf');
-    return s.sid;
   }
 
   async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -104,18 +98,19 @@ export function createApp(api: DeskApi, o: AppOptions) {
       if (!hosts.includes(req.headers.host ?? '')) throw new Refused(421, 'bad_host');
       const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) return send(res, 200, o.page(), 'text/html; charset=utf-8');
-      if (req.method === 'GET' && url.pathname === '/login') {
-        const t = url.searchParams.get('t') ?? '';
-        if (!same(t, login)) throw new Refused(403, 'bad_login');
+      if (req.method === 'POST' && url.pathname === '/api/login') {
+        writeGuard(req);
+        const t = (await body(req)).token;
+        if (typeof t !== 'string' || !same(t, login)) throw new Refused(403, 'bad_login');
         newLogin(); // one use only
         const sid = token();
-        sessions.set(sid, { csrf: token() });
-        return send(res, 303, '', 'text/plain', { location: '/', 'set-cookie': `ballast_sid=${sid}; HttpOnly; SameSite=Strict; Path=/` });
+        sessions.add(sid);
+        return send(res, 200, { session: sid });
       }
-      if (req.method === 'GET' && url.pathname === '/api/session') return send(res, 200, { csrf: session(req).csrf });
-      if (req.method === 'GET' && url.pathname === '/api/state') return send(res, 200, await api.state(session(req).sid));
+      if (req.method === 'GET' && url.pathname === '/api/state') return send(res, 200, await api.state(session(req)));
       if (req.method === 'POST' && ['/api/chat', '/api/confirm', '/api/cancel'].includes(url.pathname)) {
-        const sid = writeGuard(req);
+        writeGuard(req);
+        const sid = session(req);
         const j = await body(req);
         if (url.pathname === '/api/chat') return send(res, 200, await api.chat(sid, str(j, 'text', 500)));
         if (url.pathname === '/api/confirm') return send(res, 200, await api.confirm(sid, str(j, 'id', 64), str(j, 'digest', 128)));

@@ -65,24 +65,24 @@ describe('desk server: owner-signing boundary', () => {
       const r = request({ host: '127.0.0.1', port, method, path, headers: { host, ...o.headers } }, (res) => {
         let b = '';
         res.on('data', (d) => (b += d));
+        if (res.headers['set-cookie']) cookies.push(res.headers['set-cookie']);
         res.on('end', () => { let j: unknown = b; try { j = JSON.parse(b); } catch { /* not json */ } resolve({ status: res.statusCode ?? 0, body: j, headers: res.headers }); });
       });
       r.on('error', reject);
       r.end(o.body);
     });
   }
-  async function login(): Promise<{ cookie: string; csrf: string }> {
-    const u = new URL(loginUrl);
-    const r = await call('GET', u.pathname + u.search);
-    assert.equal(r.status, 303);
-    const set = String(r.headers['set-cookie']);
-    assert.match(set, /HttpOnly/); assert.match(set, /SameSite=Strict/);
-    const cookie = set.split(';')[0];
-    const s = await call('GET', '/api/session', { headers: { cookie } });
-    assert.equal(s.status, 200);
-    return { cookie, csrf: s.body.csrf };
+  const cookies: unknown[] = []; // every Set-Cookie any response ever carried
+  const loginToken = (u = loginUrl) => /^#login=(.+)$/.exec(new URL(u).hash)![1];
+  const json = { origin: '', 'content-type': 'application/json' };
+  async function login(): Promise<{ sid: string }> {
+    const r = await post('/api/login', { ...json, origin: `http://${host}` }, { token: loginToken() });
+    assert.equal(r.status, 200);
+    assert.match(r.body.session, /^[A-Za-z0-9_-]{43}$/);
+    return { sid: r.body.session };
   }
-  const trusted = (a: { cookie: string; csrf: string }) => ({ cookie: a.cookie, origin: `http://${host}`, 'content-type': 'application/json', 'x-csrf-token': a.csrf });
+  const bearer = (a: { sid: string }) => ({ authorization: `Bearer ${a.sid}` });
+  const trusted = (a: { sid: string }) => ({ ...bearer(a), origin: `http://${host}`, 'content-type': 'application/json' });
   const post = (path: string, headers: Record<string, string>, data: unknown) => call('POST', path, { headers, body: JSON.stringify(data) });
 
   before(async () => {
@@ -98,20 +98,20 @@ describe('desk server: owner-signing boundary', () => {
     server.on('request', app.handler);
   });
   after(() => new Promise<void>((r) => server.close(() => r())));
+  after(() => assert.deepEqual(cookies, [], 'no response in this file ever set a cookie'));
 
   it('refuses every untrusted write before chat or the signer', async () => {
     const a = await login();
     const ok = trusted(a);
     const cases: [string, Record<string, string>, number, string][] = [
-      ['no session cookie', { ...ok, cookie: '' }, 401, 'no_session'],
-      ['unknown session', { ...ok, cookie: 'ballast_sid=forged' }, 401, 'no_session'],
+      ['no session', { origin: ok.origin, 'content-type': ok['content-type'] }, 401, 'no_session'],
+      ['unknown session', { ...ok, authorization: `Bearer ${'A'.repeat(43)}` }, 401, 'no_session'],
+      ['the session as a cookie (browsers send cookies to every port of a host)', { origin: ok.origin, 'content-type': ok['content-type'], cookie: `ballast_sid=${a.sid}; session=${a.sid}` }, 401, 'no_session'],
       ['foreign Host (DNS rebinding)', { ...ok, host: `evil.example:${port}` }, 421, 'bad_host'],
       ['foreign Origin', { ...ok, origin: 'http://evil.example' }, 403, 'bad_origin'],
-      ['no Origin', { cookie: ok.cookie, 'content-type': ok['content-type'], 'x-csrf-token': ok['x-csrf-token'] }, 403, 'bad_origin'],
+      ['no Origin', { authorization: ok.authorization, 'content-type': ok['content-type'] }, 403, 'bad_origin'],
       ['Origin on another port', { ...ok, origin: `http://127.0.0.1:${port + 1}` }, 403, 'bad_origin'],
       ['form content type', { ...ok, 'content-type': 'text/plain' }, 415, 'json_only'],
-      ['no CSRF token', { cookie: ok.cookie, origin: ok.origin, 'content-type': ok['content-type'] }, 403, 'bad_csrf'],
-      ['wrong CSRF token', { ...ok, 'x-csrf-token': 'x'.repeat(a.csrf.length) }, 403, 'bad_csrf'],
     ];
     for (const [name, headers, status, code] of cases) {
       for (const [path, data] of [['/api/chat', { text: 'Pause' }], ['/api/confirm', { id: 'a', digest: 'b' }], ['/api/cancel', { id: 'a' }]] as const) {
@@ -124,15 +124,22 @@ describe('desk server: owner-signing boundary', () => {
     assert.equal(h.sends.length, 0, 'the signer was never reached');
     assert.equal(h.desk.ledger.all().length, 0);
     assert.equal((await call('GET', '/api/state')).status, 401, 'state needs a session');
-    assert.equal((await call('GET', '/api/state', { headers: { host: `evil.example:${port}`, cookie: a.cookie } })).status, 421);
+    assert.equal((await call('GET', '/api/state', { headers: { cookie: `ballast_sid=${a.sid}` } })).status, 401, 'a cookie reads nothing either');
+    assert.equal((await call('GET', '/api/state', { headers: { host: `evil.example:${port}`, ...bearer(a) } })).status, 421);
+    assert.equal((await call('GET', '/api/state', { headers: bearer(a) })).status, 200);
   });
 
-  it('the login link works once and only with its exact token', async () => {
-    const used = new URL(loginUrl);
-    await login();
-    assert.equal((await call('GET', used.pathname + used.search)).status, 403, 'a used link is refused');
-    assert.equal((await call('GET', '/login?t=' + 'A'.repeat(43))).status, 403);
-    assert.notEqual(loginUrl, used.href, 'a fresh link was issued');
+  it('the login link works once and only with its exact token, from this origin, and sets no cookie', async () => {
+    const used = loginUrl;
+    assert.match(used, new RegExp(`^http://127\\.0\\.0\\.1:${port}/#login=`), 'the token is in the fragment, which browsers never send');
+    const foreign = await post('/api/login', { ...json, origin: `http://127.0.0.1:${port + 1}` }, { token: loginToken() });
+    assert.deepEqual([foreign.status, foreign.body], [403, { error: 'bad_origin' }], 'another local port cannot redeem it');
+    assert.equal(loginUrl, used, 'a refused attempt does not burn the link');
+    const a = await login();
+    assert.equal((await post('/api/login', { ...json, origin: `http://${host}` }, { token: loginToken(used) })).status, 403, 'a used link is refused');
+    assert.equal((await post('/api/login', { ...json, origin: `http://${host}` }, { token: 'A'.repeat(43) })).status, 403);
+    assert.notEqual(loginUrl, used, 'a fresh link was issued');
+    assert.equal((await call('GET', '/api/state', { headers: bearer(a) })).status, 200);
   });
 
   it('a trusted session changes settings and previews an action without signing', async () => {
@@ -177,9 +184,9 @@ describe('desk server: owner-signing boundary', () => {
     const a = await login(), b = await login();
     const { pending } = (await post('/api/chat', trusted(a), { text: 'Pause' })).body;
     assert.equal((await post('/api/cancel', trusted(b), { id: pending.id })).body.error, 'no_pending', 'another session cannot cancel it');
-    assert.equal((await call('GET', '/api/state', { headers: { cookie: a.cookie } })).body.pending.id, pending.id);
+    assert.equal((await call('GET', '/api/state', { headers: bearer(a) })).body.pending.id, pending.id);
     assert.deepEqual((await post('/api/cancel', trusted(a), { id: pending.id })).body, { ok: true });
-    assert.equal((await call('GET', '/api/state', { headers: { cookie: a.cookie } })).body.pending, null);
+    assert.equal((await call('GET', '/api/state', { headers: bearer(a) })).body.pending, null);
     assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'no_pending');
     assert.equal(h.sends.length, 0);
   });
