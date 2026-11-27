@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { before, describe, it } from 'node:test';
 import { parseAbiItem, parseEventLogs, type Address, type Hex, type Log } from 'viem';
-import { erc20Abi, npmAbi, vaultArtifact } from '../src/abi.js';
+import { erc20Abi, npmAbi, poolAbi, vaultArtifact } from '../src/abi.js';
 import { Desk, type Snapshot } from '../src/desk.js';
 import { Ledger } from '../src/ledger.js';
 import { ReplayFeed } from '../src/market.js';
@@ -108,14 +108,24 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
 
   it('the exit swap sells the risk token for USDT within the TWAP bound', async () => {
     const before = await bal(w.hsk);
+    assert.ok(before > 0n, 'precondition: risk inventory to sell');
+    const twap = await read<number>(w.vault, V, 'twapTick'); // the next block's TWAP: no time passes in between on the fork
+    const move = (await read<any>(w.vault, V, 'getMandate')).maxSwapMove as number;
     const rc = await agentSend('exitSwap', [NOTE]);
     const sw = parseEventLogs({ abi: V, logs: rc.logs, eventName: 'Swapped' })[0] as any;
     assert.equal(sw.args.zeroForOne, true, 'sold WHSK (token0) for USDT');
-    assert.ok((await bal(w.hsk)) < before);
+    assert.equal(sw.args.limitTick, twap - move, 'the signed limit is maxSwapMove below the TWAP');
+    const spot = (await read<readonly [bigint, number]>(w.pool, poolAbi, 'slot0'))[1];
+    assert.ok(spot >= twap - move, `the pool ended at or above the limit (spot ${spot}, limit ${twap - move})`);
+    const after = await bal(w.hsk);
+    assert.equal(before - after, sw.args.amountIn, 'the event reports what actually left the vault');
+    assert.ok(sw.args.amountIn > 0n && sw.args.amountIn <= before);
+    report.exitLimit = { twap, limitTick: twap - move, endSpot: spot, requested: before, spent: sw.args.amountIn };
     report.exitSwap = { tx: rc.transactionHash, whskIn: sw.args.amountIn, usdtOut: sw.args.amountOut };
   });
 
   it('reopening stays blocked after the stop, even with inventory left', async () => {
+    assert.ok((await bal(w.hsk)) + (await bal(w.usd)) > 0n, 'precondition: inventory left in the vault');
     const p = { closeCurrent: false, swapAmountIn: 0n, zeroForOne: false, swapLimitTick: 0, swapMinOut: 0n, mintNew: true, tickLower: -60, tickUpper: 60,
       amount0Desired: 1n, amount1Desired: 1n, amount0Min: 0n, amount1Min: 0n, noteHash: NOTE };
     await reverts(sim('agent', 'rebalance', [p]), 'IsStopped');
