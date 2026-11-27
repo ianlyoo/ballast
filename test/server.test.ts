@@ -167,6 +167,32 @@ describe('desk server: owner-signing boundary', () => {
     assert.equal(h.sends.length, 0);
   });
 
+  it('cancel removes that exact action: it cannot be confirmed afterwards', async () => {
+    const a = await login(), b = await login();
+    const { pending } = (await post('/api/chat', trusted(a), { text: 'Pause' })).body;
+    assert.equal((await post('/api/cancel', trusted(b), { id: pending.id })).body.error, 'no_pending', 'another session cannot cancel it');
+    assert.equal((await call('GET', '/api/state', { headers: { cookie: a.cookie } })).body.pending.id, pending.id);
+    assert.deepEqual((await post('/api/cancel', trusted(a), { id: pending.id })).body, { ok: true });
+    assert.equal((await call('GET', '/api/state', { headers: { cookie: a.cookie } })).body.pending, null);
+    assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'no_pending');
+    assert.equal(h.sends.length, 0);
+  });
+
+  it('a band change previewed against one mandate is not signed over a newer one', async () => {
+    const a = await login();
+    const { pending } = (await post('/api/chat', trusted(a), { text: 'Set my stop 8% below and 25% above' })).body;
+    h.setMandate({ maxAmount0: 1n }); // the owner tightened a limit elsewhere after the preview
+    const r = await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest });
+    assert.deepEqual([r.status, r.body], [409, { error: 'mandate_changed' }]);
+    assert.equal(h.sends.length, 0, 'the old limits were not written back');
+    assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'no_pending', 'it must be previewed again');
+    const again = (await post('/api/chat', trusted(a), { text: 'Set my stop 8% below and 25% above' })).body.pending;
+    assert.equal((await post('/api/confirm', trusted(a), { id: again.id, digest: again.digest })).status, 200);
+    assert.equal(h.sends.length, 1);
+    assert.equal(h.sends[0].fn, 'setMandate');
+    assert.equal((h.sends[0].args[0] as Mandate).maxAmount0, 1n, 'the signed mandate keeps the newer limit');
+  });
+
   it('a server failure answers with a code, never upstream text', async () => {
     const a = await login();
     h.chat.parser.parseChat = async () => { throw new Error('upstream said: https://rpc.example/?apikey=SHOULD-NOT-LEAK'); };

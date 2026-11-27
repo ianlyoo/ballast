@@ -15,7 +15,7 @@ import type { Tx, TxRecord, World } from './setup.js';
 import type { Clients } from './wallet.js';
 
 export interface PendingView { id: string; digest: string; summary: string; expiresAt: number }
-interface PendingAction extends PendingView { session: string; run: () => Promise<TxRecord[]> }
+interface PendingAction extends PendingView { session: string; check?: () => Promise<void>; run: () => Promise<TxRecord[]> }
 export interface ChatReply { reply: string; intent: Intent; pending?: PendingView; parsedBy?: string }
 
 export const PENDING_TTL_MS = 5 * 60_000;
@@ -28,6 +28,10 @@ export class Chat {
   private V = vaultArtifact().abi;
   constructor(private c: Clients, private tx: Tx, private desk: Desk, private w: World, public parser: IntentParser,
     private now: () => number = Date.now) {}
+
+  private async mandate(): Promise<Mandate> {
+    return (await this.c.pub.readContract({ address: this.w.vault, abi: this.V, functionName: 'getMandate' })) as Mandate;
+  }
 
   private ownerSend(label: string, functionName: string, args: unknown[]) {
     return this.tx.send('owner', label, { address: this.w.vault, abi: this.V, functionName, args });
@@ -45,7 +49,7 @@ export class Chat {
     switch (intent.kind) {
       case 'settings': {
         const ch = intent.changes, done: string[] = [], refused: string[] = [];
-        const m = (await this.c.pub.readContract({ address: this.w.vault, abi: this.V, functionName: 'getMandate' })) as Mandate;
+        const m = await this.mandate();
         if (ch.sizePct !== undefined) (ch.sizePct >= 5 && ch.sizePct <= 100 ? (s.sizePct = ch.sizePct, done.push(`size ${ch.sizePct}% of the vault`)) : refused.push('size must be 5–100%'));
         if (ch.intervalSec !== undefined) (ch.intervalSec >= m.minInterval ? (s.intervalSec = ch.intervalSec, done.push(`look every ${ch.intervalSec}s`)) : refused.push(`the vault allows at most one move per ${m.minInterval}s`));
         if (ch.risk) { s.risk = ch.risk; done.push(`risk ${ch.risk} (${ch.risk === 'low' ? 'wider' : ch.risk === 'high' ? 'tighter' : 'medium'} range)`); }
@@ -53,14 +57,17 @@ export class Chat {
         return { intent, reply: [done.length ? `Done: ${done.join(', ')}. Applies from the next tick.` : '', refused.length ? `Not changed: ${refused.join('; ')}.` : ''].filter(Boolean).join(' ') };
       }
       case 'stopBand': {
-        const m = (await this.c.pub.readContract({ address: this.w.vault, abi: this.V, functionName: 'getMandate' })) as Mandate;
+        const m = await this.mandate();
         const st = { hskIsToken0: this.w.hskIsToken0, dec0: this.w.dec0, dec1: this.w.dec1 };
         const lo = fair * (1 - intent.lowerPct / 100), hi = fair * (1 + intent.upperPct / 100);
         const a = tickForUsdPrice(st, lo), b = tickForUsdPrice(st, hi);
         const next = { ...m, stopLower: Math.min(a, b), stopUpper: Math.max(a, b) };
         const looser = next.stopLower < m.stopLower || next.stopUpper > m.stopUpper;
         const summary = `Set the on-chain stop band to ${lo.toFixed(5)}–${hi.toFixed(5)} USDT/HSK (−${intent.lowerPct}% / +${intent.upperPct}% from ${fair.toFixed(5)})${looser ? ' — this LOOSENS the stop' : ''}.`;
-        return this.ask(session, intent, summary, { kind: 'setMandate', params: next }, async () => [await this.ownerSend('owner: setMandate (new stop band)', 'setMandate', [next])]);
+        // `next` keeps every other limit as read now, so it is only signed if the mandate is still exactly this one
+        const seen = json(m);
+        const check = async () => { if (json(await this.mandate()) !== seen) throw new CodedError('mandate_changed'); };
+        return this.ask(session, intent, summary, { kind: 'setMandate', params: next }, async () => [await this.ownerSend('owner: setMandate (new stop band)', 'setMandate', [next])], check);
       }
       case 'pause': return this.ask(session, intent, 'Pause the agent on chain (it can do nothing until you resume; the keeper stop still works).', { kind: 'setPaused', params: true }, async () => [await this.ownerSend('owner: pause', 'setPaused', [true])]);
       case 'resume': return this.ask(session, intent, 'Resume the agent on chain.', { kind: 'resume', params: null }, async () => {
@@ -104,12 +111,12 @@ export class Chat {
   }
 
   /// A new preview replaces the session's earlier one, so a session has at most one action waiting.
-  private ask(session: string, intent: Intent, summary: string, action: { kind: string; params: unknown }, run: () => Promise<TxRecord[]>): ChatReply {
+  private ask(session: string, intent: Intent, summary: string, action: { kind: string; params: unknown }, run: () => Promise<TxRecord[]>, check?: () => Promise<void>): ChatReply {
     for (const [k, p] of this.pending) if (p.session === session) this.pending.delete(k);
     const id = randomBytes(16).toString('hex');
     const digest = createHash('sha256').update(json({ chainId: this.c.net.chainId, vault: this.w.vault, ...action })).digest('hex');
     const view = { id, digest, summary, expiresAt: this.now() + PENDING_TTL_MS };
-    this.pending.set(id, { ...view, session, run });
+    this.pending.set(id, { ...view, session, run, check });
     return { intent, reply: `${summary} This is an on-chain change by the owner: confirm to sign it.`, pending: view };
   }
 
@@ -132,6 +139,7 @@ export class Chat {
     if (digest.length !== p.digest.length || !timingSafeEqual(Buffer.from(digest), Buffer.from(p.digest))) throw new CodedError('action_mismatch');
     this.pending.delete(id); // single use, whatever happens next
     if (p.expiresAt <= this.now()) throw new CodedError('expired');
+    await p.check?.(); // the chain moved since the preview: the owner previews and confirms again
     const txs = await p.run();
     this.desk.ledger.add({ kind: 'owner', reason: p.summary, txs: txs.map((t) => ({ label: t.label, hash: t.hash, link: t.link })) });
     return txs;
