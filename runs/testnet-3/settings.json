@@ -1,0 +1,10 @@
+{
+ "133:0x52b1113ff8e357960e0fd986c106b7d668e6ffa6": {
+  "sizePct": 60,
+  "intervalSec": 60,
+  "risk": "medium",
+  "lossLimitPct": 1,
+  "tradeBufferBps": 20,
+  "paused": false
+ }
+}

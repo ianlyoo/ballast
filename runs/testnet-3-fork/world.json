@@ -1,0 +1,16 @@
+{
+ "network": "fork",
+ "pool": "0xBf5cd60AB2858F6221170739Cf789a0b6E452a98",
+ "vault": "0x7e176f0f15ba98e572c5b43a0515a3e0982fd46a",
+ "token0": "0x2c88eee81d1de6a3ca24d50007f22b6b469cc631",
+ "token1": "0xdd4a4c41f872916930e0eb698a974e1bec5453ca",
+ "hsk": "0x2c88eee81d1de6a3ca24d50007f22b6b469cc631",
+ "usd": "0xdd4a4c41f872916930e0eb698a974e1bec5453ca",
+ "hskIsToken0": true,
+ "dec0": 18,
+ "dec1": 6,
+ "fee": 3000,
+ "spacing": 60,
+ "agent": "0xE860FaFda31e06715e99aAb0879169D0c9A808b6",
+ "owner": "0xAb327e7DAcD026F1C73Fc2dD5B2bDf357aB0d000"
+}
