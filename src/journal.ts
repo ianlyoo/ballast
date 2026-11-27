@@ -1,0 +1,53 @@
+// Every transaction this code sends, as it happens: one line when the hash exists (before any waiting), one
+// when its outcome is known. The journal, not a decision record, is where gas comes from, so a receipt is
+// never lost to a timeout, a failed second leg or a crash, and each one counts once (by chain and hash).
+// `history` files (an earlier run of the same vault) are read but never written.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+export type TxStatus = 'submitted' | 'success' | 'reverted' | 'replaced';
+
+export interface JournalLine {
+  t: string; chainId: number; hash: string; role: string; label: string;
+  nonce?: number; from?: string;
+  status: TxStatus;
+  gasUsed?: string; gasWei?: string; // gasUsed × effectiveGasPrice, from the receipt
+  block?: string;
+  refusal?: string; // the decoded refusal a deliberately refused order was expected to hit
+}
+
+const read = (f: string): JournalLine[] => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const key = (l: Pick<JournalLine, 'chainId' | 'hash'>) => `${l.chainId}:${l.hash.toLowerCase()}`;
+
+export class TxJournal {
+  private mem: JournalLine[] = [];
+  /// With no file the journal lives in memory (tests and dry runs).
+  constructor(public file?: string, private history: string[] = []) { if (file) mkdirSync(dirname(file), { recursive: true }); }
+
+  add(l: Omit<JournalLine, 't'>): JournalLine {
+    const full = { t: new Date().toISOString(), ...l };
+    if (this.file) appendFileSync(this.file, JSON.stringify(full) + '\n'); else this.mem.push(full);
+    return full;
+  }
+
+  lines(): JournalLine[] { return [...this.history.flatMap(read), ...(this.file ? read(this.file) : this.mem)]; }
+
+  /// The last word on each transaction, by chain and hash (a settled line supersedes its submission).
+  latest(): JournalLine[] {
+    const m = new Map<string, JournalLine>();
+    for (const l of this.lines()) {
+      const prev = m.get(key(l));
+      m.set(key(l), prev && l.status === 'submitted' && prev.status !== 'submitted' ? prev : { ...prev, ...l });
+    }
+    return [...m.values()];
+  }
+
+  pending(chainId: number): JournalLine[] { return this.latest().filter((l) => l.chainId === chainId && l.status === 'submitted'); }
+
+  /// Network fees paid on one chain by the given roles, each receipt once.
+  gasWei(chainId: number, roles: string[]): bigint {
+    let g = 0n;
+    for (const l of this.latest()) if (l.chainId === chainId && roles.includes(l.role) && l.gasWei) g += BigInt(l.gasWei);
+    return g;
+  }
+}

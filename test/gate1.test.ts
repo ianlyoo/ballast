@@ -15,7 +15,7 @@ import { Ledger } from '../src/ledger.js';
 import { ReplayFeed } from '../src/market.js';
 import { DEFAULT_SETTINGS } from '../src/policy.js';
 import { DEMO_DEFAULTS, Tx, deployDemo, takerReplay, type World } from '../src/setup.js';
-import { forkClients, reverts, warp } from './helpers.js';
+import { agentGasOnChain, forkClients, reverts, warp } from './helpers.js';
 
 const c = await forkClients();
 const tx = new Tx(c, true);
@@ -50,8 +50,11 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
   });
 
   it('the desk quotes through the real position manager (one inventory trade, one mint)', async () => {
-    const { action } = await desk.tick();
+    const { action, entry } = await desk.tick();
     assert.equal(action.kind, 'rebalance');
+    const onChain = await agentGasOnChain(c, tx);
+    assert.ok(onChain > 0n);
+    assert.ok(Math.abs(entry.nav!.gasUsd - (Number(onChain) / 1e18) * FAIR) < 1e-12, 'the mark after the quote counts its own receipt');
     tokenId = await read<bigint>(w.vault, V, 'tokenId');
     assert.ok(tokenId > 0n);
   });
@@ -134,6 +137,10 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
       assert.equal(held[i], transfersIn[i] - transfersOut[i], `token${i}: balance = receipts, to the wei`);
     }
     const snap = await desk.snapshot(FAIR, 0.002);
+    // the gas in the final mark: every agent send in this gate (the desk's quote and the direct pull/sale), once each
+    const agentWei = await agentGasOnChain(c, tx);
+    assert.ok(Math.abs(snap.gasUsd - (Number(agentWei) / 1e18) * FAIR) < 1e-12, 'final mark gas = agent receipts on chain');
+    report.agentGasWei = agentWei;
     report.reconciliation = { deposits: ownerDeposits, ...sum, transfersIn, transfersOut, held };
     // what the exit could not sell inside the bound stays as inventory: counted, valued, reported
     report.riskLeft = { whsk: held[0], usd: snap.state.riskUsd };

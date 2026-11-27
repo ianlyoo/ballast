@@ -13,6 +13,7 @@ import { Chat } from '../src/chat.js';
 import { addressLink, networkFromEnv } from '../src/config.js';
 import { Desk, type Snapshot } from '../src/desk.js';
 import { parserFromEnv } from '../src/intent.js';
+import { TxJournal } from '../src/journal.js';
 import { Ledger } from '../src/ledger.js';
 import { LiveFeed, ReplayFeed, type FairFeed } from '../src/market.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
@@ -25,7 +26,8 @@ const worldDir = process.env.WORLD ?? 'runs/testnet-2';
 const w: World = JSON.parse(readFileSync(join(worldDir, 'world.json'), 'utf8'));
 const net = networkFromEnv();
 const c = clients(net);
-const tx = new Tx(c);
+// the run's own journal stays as it was (history); the server journals its own sends beside it
+const tx = new Tx(c, false, new TxJournal(join(worldDir, 'desk-journal.jsonl'), [join(worldDir, 'journal.jsonl')]));
 // the run's own record stays as it was; the server continues it in its own file
 const ledger = new Ledger(process.env.LEDGER ?? join(worldDir, 'desk-ledger.jsonl'), [join(worldDir, 'ledger.jsonl')]);
 let feed: FairFeed;

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { keccak256, toBytes, type Address } from 'viem';
 import { networkFromEnv } from '../src/config.js';
+import type { Tx } from '../src/setup.js';
 import { clients, type Clients } from '../src/wallet.js';
 
 const ROLES = ['owner', 'agent', 'keeper', 'taker', 'lp'] as const;
@@ -29,6 +30,16 @@ export async function reverts(p: Promise<unknown>, name: string) {
     return;
   }
   assert.fail(`expected revert ${name}, but it succeeded`);
+}
+
+/// The agent key's network fees, priced independently from each agent receipt on chain (hashes from the journal).
+export async function agentGasOnChain(c: Clients, tx: Tx): Promise<bigint> {
+  let g = 0n;
+  for (const l of tx.journal.latest().filter((x) => x.role === 'agent' && x.status !== 'submitted')) {
+    const rc = await c.pub.getTransactionReceipt({ hash: l.hash as `0x${string}` });
+    g += rc.gasUsed * rc.effectiveGasPrice;
+  }
+  return g;
 }
 
 export const addrOf = async (c: Clients, r: Parameters<Clients['account']>[0]): Promise<Address> => (await c.account(r)).address;

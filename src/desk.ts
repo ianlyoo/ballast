@@ -7,7 +7,8 @@ import type { FairFeed } from './market.js';
 import { decide, type Action, type DeskState, type Mandate, type Settings } from './policy.js';
 import { amountsForLiquidity, priceFromSqrt, sqrtPriceAtTick } from './v3math.js';
 import type { Clients } from './wallet.js';
-import { revertName, type Tx } from './setup.js';
+import { classify, CodedError } from './errors.js';
+import type { Tx } from './setup.js';
 
 export interface DeskConfig {
   vault: Address;
@@ -26,8 +27,7 @@ export interface FeeCap { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }
 
 export interface Snapshot extends Pnl { state: DeskState; tokenId: bigint; fees: FeeCap }
 
-// every tx the agent key sent: its decisions, and the refused orders it was made to try (they cost gas too)
-const DESK_KINDS = new Set(['hold', 'rebalance', 'exit', 'refused']);
+type Sent = { label: string; hash: string; link: string; gasWei: string };
 
 export class Desk {
   private vaultAbi = vaultArtifact().abi;
@@ -39,12 +39,9 @@ export class Desk {
     return (await this.c.pub.readContract({ address, abi, functionName, args })) as T;
   }
 
-  /// The agent's gas so far, from the desk's own ledger (each tx once).
-  private gasWeiSpent(): bigint {
-    let g = 0n;
-    for (const e of this.ledger.all()) if (DESK_KINDS.has(e.kind)) for (const t of e.txs ?? []) g += BigInt(t.gasWei ?? 0);
-    return g;
-  }
+  /// The agent key's network fees so far: every agent receipt in the transaction journal, once each
+  /// (its decisions and the refused orders it was made to try; they cost gas too).
+  private gasWeiSpent(): bigint { return this.tx.journal.gasWei(this.c.net.chainId, ['agent']); }
 
   async snapshot(fair: number, sigma1m: number, priceAt = Math.floor(Date.now() / 1000)): Promise<Snapshot> {
     const v = this.cfg.vault;
@@ -109,50 +106,64 @@ export class Desk {
     };
   }
 
-  /// One tick. Returns the ledger entry.
+  /// One tick. Returns the ledger entry. Nothing is sent while an earlier transaction has no receipt; each
+  /// receipt is in the journal the moment it exists, and the decision's entry keeps every leg that went out
+  /// even when a later leg or the closing mark fails (the failure is then rethrown as a code).
   async tick(): Promise<{ action: Action; entry: ReturnType<Ledger['add']> }> {
+    const open = await this.tx.reconcile();
+    if (open.length) {
+      const action: Action = { kind: 'hold', reason: `Waiting: ${open.length} sent transaction(s) still without a receipt (${open.map((l) => l.hash.slice(0, 10)).join(', ')}); not sending another.`, facts: { pending: open.map((l) => l.hash) } };
+      return { action, entry: this.ledger.add({ kind: 'hold', reason: action.reason, facts: action.facts }) };
+    }
     const q = await this.feed.next();
     const snap = await this.snapshot(q.price, this.feed.sigma1m(), q.at);
     let action = decide(snap.state, this.settings);
     const note = { at: q.at, fair: q.price, sources: q.sources, action: action.kind, reason: action.reason, facts: action.facts };
     const noteHash = keccak256(toBytes(JSON.stringify(note, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))));
-    const { txs, reason } = await this.execute(action, noteHash, snap.fees);
-    if (action.kind === 'exit' && txs.length === 0) action = { kind: 'hold', reason: reason ?? action.reason, facts: action.facts };
-    const after = txs.length === 0 ? snap : await this.snapshot(q.price, this.feed.sigma1m(), q.at);
-    const { state: _s, tokenId: _t, fees: _f, ...nav } = after;
+    const txs: Sent[] = [];
+    let reason: string | undefined, error: string | undefined;
+    try { reason = await this.execute(action, noteHash, snap.fees, txs); } catch (e) { error = classify(e).code; }
+    if (action.kind === 'exit' && txs.length === 0 && !error) action = { kind: 'hold', reason: reason ?? action.reason, facts: action.facts };
+    let after: Snapshot | null = snap;
+    if (txs.length) after = await this.snapshot(q.price, this.feed.sigma1m(), q.at).catch((e) => { error ??= classify(e).code; return null; });
+    const nav = after ? (({ state: _s, tokenId: _t, fees: _f, ...n }) => n)(after) : undefined;
     const entry = this.ledger.add({
-      kind: action.kind, reason: reason ?? action.reason, noteHash, txs, nav,
-      facts: { ...action.facts, sources: q.sources },
+      kind: action.kind, reason: `${reason ?? action.reason}${error ? ` Interrupted: ${error}.` : ''}`, noteHash, txs, nav,
+      facts: { ...action.facts, sources: q.sources, ...(error ? { error } : {}) },
     });
+    if (error) throw new CodedError(error);
     return { action, entry };
   }
 
-  private async send(label: string, functionName: string, args: unknown[], bound?: { gas: bigint } & FeeCap) {
+  private async send(label: string, functionName: string, args: unknown[], bound?: { gas: bigint } & FeeCap): Promise<Sent> {
     const r = await this.tx.send('agent', label, { address: this.cfg.vault, abi: this.vaultAbi, functionName, args, ...bound });
     return { label: r.label, hash: r.hash, link: r.link, gasWei: r.gasWei.toString() };
   }
 
-  /// The name of the custom error a call would revert with, or null if it would succeed.
+  /// The name of the custom error a call would revert with, or null if it would succeed. A node or network
+  /// failure is not a refusal: it is thrown.
   private async wouldRevert(functionName: string, args: unknown[]): Promise<string | null> {
     try {
       await this.c.pub.simulateContract({ address: this.cfg.vault, abi: this.vaultAbi, functionName, args, account: await this.c.account('agent') });
       return null;
     } catch (e) {
-      return revertName(e);
+      const f = classify(e);
+      if (f.kind !== 'refusal') throw e;
+      return f.name;
     }
   }
 
-  /// A hold sends nothing: its reason and inputs are recorded in the desk's ledger only.
-  private async execute(a: Action, noteHash: Hex, fees: FeeCap): Promise<{ txs: Awaited<ReturnType<Desk['send']>>[]; reason?: string }> {
-    if (a.kind === 'hold') return { txs: [] };
+  /// Sends the action's legs, pushing each into `txs` as its receipt arrives. A hold sends nothing: its reason
+  /// and inputs are recorded in the desk's ledger only. Returns a replacement reason, if any.
+  private async execute(a: Action, noteHash: Hex, fees: FeeCap, txs: Sent[]): Promise<string | undefined> {
+    if (a.kind === 'hold') return undefined;
     if (a.kind === 'exit') {
       // exit = two receipts: pull all liquidity (the vault stops), then sell the risk token within the TWAP bound
-      const txs = a.pull ? [await this.send('pull liquidity (agent loss limit)', 'pullLiquidity', [noteHash])] : [];
+      if (a.pull) txs.push(await this.send('pull liquidity (agent loss limit)', 'pullLiquidity', [noteHash]));
       const why = await this.wouldRevert('exitSwap', [noteHash]);
       if (why === null) txs.push(await this.send('exit swap to USDT', 'exitSwap', [noteHash]));
-      const reason = why === 'NothingToSell' ? `${a.reason} Nothing sold: the pool is already past the bound (maxSwapMove from the TWAP); waiting.`
+      return why === 'NothingToSell' ? `${a.reason} Nothing sold: the pool is already past the bound (maxSwapMove from the TWAP); waiting.`
         : why ? `${a.reason} Exit swap not sent (${why}).` : undefined;
-      return { txs, reason };
     }
     const p = {
       closeCurrent: a.close,
@@ -163,6 +174,7 @@ export class Desk {
     };
     const label = [a.close ? 'close' : null, a.swap ? 'inventory trade' : null, a.mint ? 'quote liquidity' : null].filter(Boolean).join(' + ');
     // sent at the gas limit and fee cap the budget check priced, so it cannot eat into the exit reserve
-    return { txs: [await this.send(label, 'rebalance', [p], { gas: REBALANCE_GAS_LIMIT, ...fees })] };
+    txs.push(await this.send(label, 'rebalance', [p], { gas: REBALANCE_GAS_LIMIT, ...fees }));
+    return undefined;
   }
 }

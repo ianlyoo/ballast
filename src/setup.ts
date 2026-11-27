@@ -4,60 +4,98 @@
 //    funded by the owner. Used on testnet and on a local fork.
 //  - mainnet: a BallastVault on the real HSKSwap WHSK/USDT pool (tested on a mainnet fork; the real run waits
 //    for the owner's gas card).
-import { BaseError, ContractFunctionRevertedError, getContractAddress, maxUint256, parseUnits, type Abi, type Address, type Hex } from 'viem';
+import { getContractAddress, maxUint256, parseUnits, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type TransactionReceipt } from 'viem';
 import { erc20Abi, factoryAbi, npmAbi, poolAbi, routerAbi, tokenArtifact, vaultArtifact } from './abi.js';
 import { txLink, type NetworkConfig } from './config.js';
+import { classify, CodedError, type Failure } from './errors.js';
+import { TxJournal, type JournalLine } from './journal.js';
 import type { Mandate } from './policy.js';
 import { alignTick, sqrtPriceAtTick, sqrtPriceFromPrice, tickAtPrice } from './v3math.js';
 import type { Clients, Role } from './wallet.js';
 
 export interface TxRecord { label: string; hash: Hex; link: string; gasUsed: bigint; gasWei: bigint; role: Role; error?: string }
 
-/// The custom error a failed call reverted with (or the first line of the failure).
-export function revertName(e: unknown): string {
-  const r = e instanceof BaseError ? e.walk((x) => x instanceof ContractFunctionRevertedError) : null;
-  return (r as ContractFunctionRevertedError | null)?.data?.errorName ?? String((e as Error).message ?? e).split('\n')[0].slice(0, 120);
-}
-
 type Call = { address: Address; abi: Abi | readonly unknown[]; functionName: string; args?: readonly unknown[]; value?: bigint;
   gas?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }; // a bounded send: at most gas × maxFeePerGas
 
+/// Sends as a role and journals each transaction: its hash and nonce before waiting, its receipt after.
+/// A receipt timeout leaves the transaction `submitted` in the journal; `reconcile()` settles it later.
 export class Tx {
   log: TxRecord[] = [];
-  constructor(private c: Clients, private quiet = false) {}
+  constructor(private c: Clients, private quiet = false, public journal = new TxJournal(), private receiptTimeoutMs = 120_000) {}
   get gas(): bigint { return this.log.reduce((a, r) => a + r.gasUsed, 0n); }
+
+  /// Picks the nonce, sends, and journals the hash before anything can go wrong while waiting.
+  private async submit(role: Role, label: string, send: (nonce: number) => Promise<Hex>, refusal?: string): Promise<Hex> {
+    const from = (await this.c.account(role)).address;
+    const nonce = await this.c.pub.getTransactionCount({ address: from, blockTag: 'pending' });
+    const hash = await send(nonce);
+    this.journal.add({ chainId: this.c.net.chainId, hash, role, label, nonce, from, status: 'submitted', ...(refusal ? { refusal } : {}) });
+    return hash;
+  }
+
   async send(role: Role, label: string, req: Call): Promise<TxRecord> {
     const w = await this.c.wallet(role);
-    const hash = await w.writeContract({ ...req, args: req.args ?? [] } as any);
+    const hash = await this.submit(role, label, (nonce) => w.writeContract({ ...req, args: req.args ?? [], nonce } as any));
     return this.wait(role, label, hash);
   }
   /// Send a call the vault must refuse, so the refusal has its own receipt on chain (a failed transaction).
+  /// The expected refusal comes from a simulation first; a node or network failure there is not a refusal.
   async refused(role: Role, label: string, req: Call): Promise<TxRecord> {
-    let error: string | null = null;
-    try { await this.c.pub.simulateContract({ ...req, args: req.args ?? [], account: await this.c.account(role) } as any); } catch (e) { error = revertName(e); }
-    if (!error) throw new Error(`${label}: expected the vault to refuse, but the call would succeed`);
+    let f: Failure | null = null;
+    try { await this.c.pub.simulateContract({ ...req, args: req.args ?? [], account: await this.c.account(role) } as any); } catch (e) { f = classify(e); }
+    if (!f) throw new CodedError('expected_refusal_but_would_succeed');
+    if (f.kind !== 'refusal') throw new CodedError(f.code);
     const w = await this.c.wallet(role);
-    const hash = await w.writeContract({ ...req, args: req.args ?? [], gas: 600_000n } as any); // fixed gas: no estimate, so it is sent
-    return this.wait(role, `${label} → refused: ${error}`, hash, error);
+    const full = `${label} → refused: ${f.name}`;
+    const hash = await this.submit(role, full, (nonce) => w.writeContract({ ...req, args: req.args ?? [], gas: 600_000n, nonce } as any), f.name); // fixed gas: no estimate, so it is sent
+    return this.wait(role, full, hash, f.name);
   }
   async deploy(role: Role, label: string, art: { abi: Abi; bytecode: Hex }, args: unknown[]): Promise<{ address: Address; rec: TxRecord }> {
     const w = await this.c.wallet(role);
-    const hash = await w.deployContract({ abi: art.abi, bytecode: art.bytecode, args } as any);
+    const hash = await this.submit(role, label, (nonce) => w.deployContract({ abi: art.abi, bytecode: art.bytecode, args, nonce } as any));
     const rec = await this.wait(role, label, hash);
     const rc = await this.c.pub.getTransactionReceipt({ hash });
     return { address: rc.contractAddress!, rec };
   }
   async pay(role: Role, label: string, to: Address, value: bigint): Promise<TxRecord> {
     const w = await this.c.wallet(role);
-    return this.wait(role, label, await w.sendTransaction({ to, value } as any));
+    return this.wait(role, label, await this.submit(role, label, (nonce) => w.sendTransaction({ to, value, nonce } as any)));
   }
+
+  private settle(line: Pick<JournalLine, 'hash' | 'role' | 'label'>, rc: TransactionReceipt): JournalLine {
+    return this.journal.add({ chainId: this.c.net.chainId, hash: line.hash, role: line.role, label: line.label, status: rc.status === 'success' ? 'success' : 'reverted',
+      gasUsed: rc.gasUsed.toString(), gasWei: (rc.gasUsed * rc.effectiveGasPrice).toString(), block: rc.blockNumber.toString() });
+  }
+
   private async wait(role: Role, label: string, hash: Hex, expectError?: string): Promise<TxRecord> {
-    const rc = await this.c.pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
-    if ((rc.status === 'success') !== !expectError) throw new Error(`${label}: ${rc.status} (${hash})`);
+    const rc = await this.c.pub.waitForTransactionReceipt({ hash, timeout: this.receiptTimeoutMs });
+    this.settle({ hash, role, label }, rc); // journaled whatever the outcome, so its gas is never lost
+    if ((rc.status === 'success') !== !expectError) throw new CodedError(expectError ? 'refusal_expected_but_mined' : 'reverted_on_chain');
     const rec = { label, hash, link: txLink(this.c.net, hash), gasUsed: rc.gasUsed, gasWei: rc.gasUsed * rc.effectiveGasPrice, role, ...(expectError ? { error: expectError } : {}) };
     this.log.push(rec);
     if (!this.quiet) console.log(`  ${label.padEnd(44)} ${rec.link}`);
     return rec;
+  }
+
+  /// Settle every journaled transaction still marked submitted on this chain: by its receipt, or as
+  /// replaced once its nonce is used by something else. Returns those still waiting; nothing new should
+  /// be sent while any is.
+  async reconcile(): Promise<JournalLine[]> {
+    const open: JournalLine[] = [];
+    for (const l of this.journal.pending(this.c.net.chainId)) {
+      const rc = await this.c.pub.getTransactionReceipt({ hash: l.hash as Hex }).catch((e) => {
+        if (e instanceof TransactionReceiptNotFoundError) return null;
+        throw e;
+      });
+      if (rc) { this.settle(l, rc); continue; }
+      if (l.from && l.nonce !== undefined && (await this.c.pub.getTransactionCount({ address: l.from as Address, blockTag: 'latest' })) > l.nonce) {
+        this.journal.add({ chainId: l.chainId, hash: l.hash, role: l.role, label: l.label, status: 'replaced' });
+        continue;
+      }
+      open.push(l);
+    }
+    return open;
   }
 }
 

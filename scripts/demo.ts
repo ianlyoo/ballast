@@ -17,6 +17,7 @@ import { networkFromEnv, addressLink } from '../src/config.js';
 import { Desk, type Snapshot } from '../src/desk.js';
 import { parserFromEnv } from '../src/intent.js';
 import { keeperCheck } from '../src/keeper.js';
+import { TxJournal } from '../src/journal.js';
 import { Ledger } from '../src/ledger.js';
 import { ReplayFeed } from '../src/market.js';
 import { DEFAULT_SETTINGS } from '../src/policy.js';
@@ -26,12 +27,12 @@ import { amountsForLiquidity, sqrtPriceAtTick, sqrtPriceFromPrice } from '../src
 
 const net = networkFromEnv();
 const c = clients(net);
-const tx = new Tx(c);
 const path = JSON.parse(readFileSync(process.env.PATH_FILE ?? 'demo/path.json', 'utf8'));
 const tape = JSON.parse(readFileSync(process.env.TAPE_FILE ?? 'demo/tape.json', 'utf8'));
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const runDir = process.env.RUN_DIR ?? `runs/${net.name}-${stamp}`;
 mkdirSync(runDir, { recursive: true });
+const tx = new Tx(c, false, new TxJournal(`${runDir}/journal.jsonl`)); // every hash before its receipt, every receipt once
 const ledger = new Ledger(`${runDir}/ledger.jsonl`);
 const save = (f: string, o: unknown) => writeFileSync(`${runDir}/${f}`, JSON.stringify(o, (_k, v) => (typeof v === 'bigint' ? v.toString() : v), 1));
 const links = (from: number) => tx.log.slice(from).map((r) => ({ label: r.label, hash: r.hash, link: r.link }));
