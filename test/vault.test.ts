@@ -161,9 +161,24 @@ describe('BallastVault on an HSK testnet fork', () => {
     assert.ok(left === 0n || now < left, `sold more: ${left} -> ${now}`);
   });
 
+  it('a resume names the stop it lifts (a stale one is refused); a band change writes only the band', async () => {
+    const owner = async (functionName: string, args: unknown[] = []) => tx.send('owner', functionName, { address: w.vault, abi: V, functionName, args });
+    const n = await read<number>(w.vault, V, 'stopCount');
+    assert.equal(n, 1, 'one stop so far: the staged sales while stopped did not count again');
+    await reverts(sim('owner', 'resume', [n - 1]), 'StaleStop'); // a resume previewed before the latest stop
+    await reverts(sim('agent', 'setStopBand', [0, 60]), 'NotOwner');
+    await reverts(sim('owner', 'setStopBand', [60, 60]), 'BadMandate');
+    const before = (await read<any>(w.vault, V, 'getMandate')) as Mandate;
+    await owner('setStopBand', [before.stopLower - 60, before.stopUpper + 60]);
+    const after = (await read<any>(w.vault, V, 'getMandate')) as Mandate;
+    assert.deepEqual([after.stopLower, after.stopUpper], [before.stopLower - 60, before.stopUpper + 60]);
+    assert.deepEqual({ ...after, stopLower: 0, stopUpper: 0 }, { ...before, stopLower: 0, stopUpper: 0 }, 'every other limit unchanged');
+    await owner('setStopBand', [before.stopLower, before.stopUpper]);
+  });
+
   it('stop-out pulls an open position even when the spot has crashed past the sell limit (closes, sells nothing)', async () => {
     const owner = async (functionName: string, args: unknown[] = []) => tx.send('owner', functionName, { address: w.vault, abi: V, functionName, args });
-    await owner('resume');
+    await owner('resume', [await read<number>(w.vault, V, 'stopCount')]);
     // arrange an open position: widen the band so a range around today's -20% price is allowed, mint, restore the band
     const band = (await read<any>(w.vault, V, 'getMandate')) as Mandate;
     await owner('setMandate', [{ ...band, stopLower: band.stopLower - 6000 }]);

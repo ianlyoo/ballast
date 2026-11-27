@@ -63,6 +63,7 @@ contract BallastVault is ReentrancyGuard {
     uint64 public lastRebalance;
     bool public paused; // owner's kill switch: the agent can do nothing
     bool public stopped; // set when liquidity is pulled to exit; only the owner resumes
+    uint32 public stopCount; // how many times the vault has become stopped; a resume names the stop it lifts
 
     uint256 public feesEarned0;
     uint256 public feesEarned1;
@@ -103,6 +104,7 @@ contract BallastVault is ReentrancyGuard {
     error NothingToSell();
     error NotStopped();
     error NotPoolToken();
+    error StaleStop(uint32 current);
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -157,12 +159,21 @@ contract BallastVault is ReentrancyGuard {
         _setMandate(mandate_);
     }
 
+    /// Only the stop band, so a band change can never write back other limits that changed meanwhile.
+    function setStopBand(int24 stopLower, int24 stopUpper) external onlyOwner {
+        Mandate memory m = mandate;
+        (m.stopLower, m.stopUpper) = (stopLower, stopUpper);
+        _setMandate(m);
+    }
+
     function setPaused(bool paused_) external onlyOwner {
         paused = paused_;
         emit Paused(paused_);
     }
 
-    function resume() external onlyOwner {
+    /// Lifts exactly the stop the owner saw: if the vault has stopped again since, it reverts.
+    function resume(uint32 expectedStopCount) external onlyOwner {
+        if (stopCount != expectedStopCount) revert StaleStop(stopCount);
         stopped = false;
         emit Resumed();
     }
@@ -231,7 +242,7 @@ contract BallastVault is ReentrancyGuard {
     /// and reads no oracle, so it works even when the pool's history cannot serve the owner's TWAP window.
     function pullLiquidity(bytes32 noteHash) external onlyAgent nonReentrant {
         _closePosition();
-        stopped = true;
+        _stop();
         emit Pulled(msg.sender, noteHash);
     }
 
@@ -256,7 +267,7 @@ contract BallastVault is ReentrancyGuard {
         if (twap >= m.stopLower && twap <= m.stopUpper) revert InsideStopBand(twap);
         bool pulled = tokenId != 0 || !stopped;
         _closePosition();
-        stopped = true;
+        _stop();
         uint256 sold = _sellToBase(twap);
         if (!pulled && sold == 0) revert NothingToSell();
         emit StoppedOut(msg.sender, twap, true, bytes32(0));
@@ -281,6 +292,13 @@ contract BallastVault is ReentrancyGuard {
     }
 
     // ------------------------------------------------------------------ internal
+
+    function _stop() internal {
+        if (!stopped) {
+            stopped = true;
+            stopCount += 1;
+        }
+    }
 
     function _setMandate(Mandate memory m) internal {
         if (

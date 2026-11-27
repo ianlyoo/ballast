@@ -2,7 +2,9 @@
 // mandate and either applies it (off-chain settings) or prepares an on-chain change that waits for the
 // owner's explicit confirmation (stop band, pause, withdraw).
 // Chat is the only store of pending on-chain actions. Each one belongs to the session that previewed it, has
-// a random id and a digest of the exact action, expires, and runs at most once; cancel removes that exact id.
+// a random id and a digest of its exact call list (function, arguments, destination, amounts or their
+// maxima), expires, and runs at most once; cancel removes that exact id. Calls that depend on the vault's
+// state are resolved at the preview, resolved again at the confirmation, and refused if they differ.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Address } from 'viem';
 import { erc20Abi, vaultArtifact } from './abi.js';
@@ -16,8 +18,14 @@ import { inRange, tickForUsdPrice } from './policy.js';
 import type { Tx, TxRecord, World } from './setup.js';
 import type { Clients } from './wallet.js';
 
-export interface PendingView { id: string; digest: string; summary: string; expiresAt: number }
-interface PendingAction extends PendingView { session: string; check?: () => Promise<void>; run: () => Promise<TxRecord[]> }
+export interface PendingView { id: string; digest: string; summary: string; expiresAt: number; calls: OwnerCall[] }
+/// One owner call as previewed. For `withdraw` the amount is a maximum: what is sent is the lesser of it and the balance.
+export interface OwnerCall { label: string; fn: string; args: unknown[] }
+interface PendingAction extends PendingView {
+  session: string;
+  /// what must still hold at the confirmation (the call list again, or its shape), compared with `seen`
+  recheck?: () => Promise<string>; seen?: string;
+}
 export interface ChatReply { reply: string; intent: Intent; pending?: PendingView; parsedBy?: string }
 
 export const PENDING_TTL_MS = 5 * 60_000;
@@ -39,6 +47,32 @@ export class Chat {
   private ownerSend(label: string, functionName: string, args: unknown[]) {
     return this.tx.send('owner', label, { address: this.w.vault, abi: this.V, functionName, args });
   }
+  private read<T>(functionName: string, args: unknown[] = [], address: Address = this.w.vault, abi: any = this.V): Promise<T> {
+    return this.c.pub.readContract({ address, abi, functionName, args }) as Promise<T>;
+  }
+
+  /// Unpause if paused; lift the stop if stopped, naming the stop (the vault refuses if it has stopped again since).
+  private async resumeCalls(): Promise<OwnerCall[]> {
+    const [paused, stopped, stops] = await Promise.all([this.read<boolean>('paused'), this.read<boolean>('stopped'), this.read<number>('stopCount')]);
+    return [
+      ...(paused ? [{ label: 'owner: unpause', fn: 'setPaused', args: [false] }] : []),
+      ...(stopped ? [{ label: `owner: resume after stop-out #${stops}`, fn: 'resume', args: [Number(stops)] }] : []),
+    ];
+  }
+
+  /// Close the position if there is one; then withdraw each token to the owner, at most what the vault holds
+  /// now for it (idle + the position's principal and owed fees, as the position manager would pay them).
+  private async withdrawCalls(): Promise<OwnerCall[]> {
+    const snap = await this.desk.snapshot(this.desk.lastQuote?.price ?? 0);
+    const st = snap.state, p = st.position;
+    const max0 = st.bal0 + (p ? p.amount0 + p.fees0 : 0n), max1 = st.bal1 + (p ? p.amount1 + p.fees1 : 0n);
+    const [t0, t1] = this.w.hskIsToken0 ? [this.w.hsk, this.w.usd] : [this.w.usd, this.w.hsk];
+    return [
+      ...(snap.tokenId !== 0n ? [{ label: 'owner: close position', fn: 'ownerClose', args: [] }] : []),
+      ...([[t0, max0], [t1, max1]] as [Address, bigint][]).filter(([, m]) => m > 0n).map(([t, m]) => ({ label: 'owner: withdraw', fn: 'withdraw', args: [t, this.w.owner, m] })),
+    ];
+  }
+  private shape = (calls: OwnerCall[]) => json(calls.map((c) => ({ fn: c.fn, args: c.fn === 'withdraw' ? c.args.slice(0, 2) : c.args })));
 
   async handle(session: string, text: string): Promise<ChatReply> {
     const parsed = await this.parser.parseChat(text);
@@ -84,25 +118,26 @@ export class Chat {
         const next = { ...m, stopLower: Math.min(a, b), stopUpper: Math.max(a, b) };
         const looser = next.stopLower < m.stopLower || next.stopUpper > m.stopUpper;
         const summary = `Set the vault's stop band (executed by a keeper) to ${lo.toFixed(5)}–${hi.toFixed(5)} USDT/HSK (−${intent.lowerPct}% / +${intent.upperPct}% from ${fair.toFixed(5)}, ${q.source} at ${utc(q)})${looser ? ' — this LOOSENS the stop' : ''}.`;
-        // `next` keeps every other limit as read now, so it is only signed if the mandate is still exactly this one
-        const seen = json(m);
-        const check = async () => { if (json(await this.mandate()) !== seen) throw new CodedError('mandate_changed'); };
-        return this.ask(session, intent, summary, { kind: 'setMandate', params: next }, async () => [await this.ownerSend('owner: setMandate (new stop band)', 'setMandate', [next])], check);
+        // only the band is written (setStopBand), so no other limit can be written back; and the preview lives
+        // only as long as the quote it was priced from
+        return this.ask(session, intent, summary, [{ label: 'owner: setStopBand', fn: 'setStopBand', args: [next.stopLower, next.stopUpper] }], { until: (q.at + MAX_QUOTE_AGE_S) * 1000 });
       }
-      case 'pause': return this.ask(session, intent, 'Pause the agent on chain (it can do nothing until you resume; the keeper stop still works).', { kind: 'setPaused', params: true }, async () => [await this.ownerSend('owner: pause', 'setPaused', [true])]);
-      case 'resume': return this.ask(session, intent, 'Resume the agent on chain.', { kind: 'resume', params: null }, async () => {
-        const out = [await this.ownerSend('owner: unpause', 'setPaused', [false])];
-        if (await this.c.pub.readContract({ address: this.w.vault, abi: this.V, functionName: 'stopped' })) out.push(await this.ownerSend('owner: resume after stop-out', 'resume', []));
-        return out;
-      });
-      case 'withdraw': return this.ask(session, intent, 'Close the position and send every token in the vault to your address.', { kind: 'withdrawAll', params: this.w.owner }, async () => {
-        const out = [await this.ownerSend('owner: close position', 'ownerClose', [])];
-        for (const t of [this.w.hsk, this.w.usd] as Address[]) {
-          const bal = (await this.c.pub.readContract({ address: t, abi: erc20Abi, functionName: 'balanceOf', args: [this.w.vault] })) as bigint;
-          if (bal > 0n) out.push(await this.ownerSend('owner: withdraw', 'withdraw', [t, this.w.owner, bal]));
-        }
-        return out;
-      });
+      case 'pause': return this.ask(session, intent, 'Pause the agent on chain (it can do nothing until you resume; the keeper stop still works).', [{ label: 'owner: pause', fn: 'setPaused', args: [true] }]);
+      case 'resume': {
+        const calls = await this.resumeCalls();
+        if (!calls.length) return { intent, reply: 'Nothing to resume: the vault is neither paused nor stopped.' };
+        const stop = calls.find((c) => c.fn === 'resume');
+        const summary = [calls.some((c) => c.fn === 'setPaused') ? 'Unpause the agent' : '', stop ? `lift stop-out #${stop.args[0]} (refused on chain if the vault stops again before this is mined)` : ''].filter(Boolean).join(' and ');
+        return this.ask(session, intent, `${summary[0].toUpperCase()}${summary.slice(1)}.`, calls, { recheck: async () => json(await this.resumeCalls()) });
+      }
+      case 'withdraw': {
+        const calls = await this.withdrawCalls();
+        if (!calls.length) return { intent, reply: 'The vault holds nothing to withdraw.' };
+        const d = (t: unknown) => (t === this.w.hsk ? [this.w.hskIsToken0 ? this.w.dec0 : this.w.dec1, 'WHSK'] : [this.w.hskIsToken0 ? this.w.dec1 : this.w.dec0, 'USDT']) as [number, string];
+        const amounts = calls.filter((c) => c.fn === 'withdraw').map((c) => { const [dec, sym] = d(c.args[0]); return `${(Number(c.args[2] as bigint) / 10 ** dec).toFixed(dec === 6 ? 2 : 4)} ${sym}`; });
+        const summary = `${calls[0].fn === 'ownerClose' ? 'Close the position, then w' : 'W'}ithdraw to ${this.w.owner} at most ${amounts.join(' and ')} (what the vault holds now, fees included; anything that arrives later stays in the vault).`;
+        return this.ask(session, intent, summary, calls, { recheck: async () => this.shape(await this.withdrawCalls()) });
+      }
       case 'assets': return { intent, reply: `This vault is bound on chain to one pool (mock WHSK/USDT 0.3%, ${this.w.pool}). Another pair means another vault: \`npm run deploy\` with that pool. ${intent.pair} is not switched.` };
       case 'explain': {
         const last = [...this.desk.ledger.all()].reverse().find((e) => ['rebalance', 'hold', 'exit', 'stopOut'].includes(e.kind));
@@ -133,18 +168,20 @@ export class Chat {
     }
   }
 
-  /// A new preview replaces the session's earlier one, so a session has at most one action waiting.
-  private ask(session: string, intent: Intent, summary: string, action: { kind: string; params: unknown }, run: () => Promise<TxRecord[]>, check?: () => Promise<void>): ChatReply {
+  /// A new preview replaces the session's earlier one, so a session has at most one action waiting. The digest
+  /// covers the chain, the vault and the exact call list.
+  private async ask(session: string, intent: Intent, summary: string, calls: OwnerCall[], o: { until?: number; recheck?: () => Promise<string> } = {}): Promise<ChatReply> {
     for (const [k, p] of this.pending) if (p.session === session) this.pending.delete(k);
     const id = randomBytes(16).toString('hex');
-    const digest = createHash('sha256').update(json({ chainId: this.c.net.chainId, vault: this.w.vault, ...action })).digest('hex');
-    const view = { id, digest, summary, expiresAt: this.now() + PENDING_TTL_MS };
-    this.pending.set(id, { ...view, session, run, check });
-    return { intent, reply: `${summary} This is an on-chain change by the owner: confirm to sign it.`, pending: view };
+    const digest = createHash('sha256').update(json({ chainId: this.c.net.chainId, vault: this.w.vault, calls })).digest('hex');
+    const view = { id, digest, summary, calls, expiresAt: Math.min(this.now() + PENDING_TTL_MS, o.until ?? Infinity) };
+    const seen = o.recheck ? await o.recheck() : undefined;
+    this.pending.set(id, { ...view, session, recheck: o.recheck, seen });
+    return { intent, reply: `${summary} This is an on-chain change by the owner: confirm to sign it.`, pending: JSON.parse(json(view)) };
   }
 
   pendingFor(session: string): PendingView | null {
-    for (const p of this.pending.values()) if (p.session === session && p.expiresAt > this.now()) return { id: p.id, digest: p.digest, summary: p.summary, expiresAt: p.expiresAt };
+    for (const p of this.pending.values()) if (p.session === session && p.expiresAt > this.now()) return JSON.parse(json({ id: p.id, digest: p.digest, summary: p.summary, calls: p.calls, expiresAt: p.expiresAt }));
     return null;
   }
 
@@ -162,8 +199,18 @@ export class Chat {
     if (digest.length !== p.digest.length || !timingSafeEqual(Buffer.from(digest), Buffer.from(p.digest))) throw new CodedError('action_mismatch');
     this.pending.delete(id); // single use, whatever happens next
     if (p.expiresAt <= this.now()) throw new CodedError('expired');
-    await p.check?.(); // the chain moved since the preview: the owner previews and confirms again
-    const txs = await p.run();
+    if (p.recheck && (await p.recheck()) !== p.seen) throw new CodedError('action_changed'); // preview again
+    const txs: TxRecord[] = [];
+    for (const call of p.calls) {
+      let args = call.args;
+      if (call.fn === 'withdraw') { // the previewed amount is a maximum
+        const bal = await this.read<bigint>('balanceOf', [this.w.vault], call.args[0] as Address, erc20Abi);
+        const amount = bal < (call.args[2] as bigint) ? bal : (call.args[2] as bigint);
+        if (amount === 0n) continue;
+        args = [call.args[0], call.args[1], amount];
+      }
+      txs.push(await this.ownerSend(call.label, call.fn, args as unknown[]));
+    }
     this.desk.ledger.add({ kind: 'owner', reason: p.summary, txs: txs.map((t) => ({ label: t.label, hash: t.hash, link: t.link })) });
     return txs;
   }

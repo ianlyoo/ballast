@@ -37,8 +37,10 @@ function harness(settingsFile = join(mkdtempSync(join(tmpdir(), 'ballast-set-'))
   let mandate: Mandate = { maxAmount0: 10n ** 24n, maxAmount1: 10n ** 12n, maxSwapIn0: 10n ** 24n, maxSwapIn1: 10n ** 12n, minWidth: 120, maxWidth: 2000,
     maxSpotTwapGap: 400, maxSwapMove: 800, stopLower: -27000, stopUpper: -24000, minInterval: 60, twapWindow: 60 };
   let now = Date.now();
-  const c = { net: { chainId: 133 }, pub: { readContract: async ({ functionName }: { functionName: string }) =>
-    (functionName === 'getMandate' ? mandate : functionName === 'stopped' ? false : 0n) } } as unknown as Clients;
+  // the vault as the stub chain shows it
+  const v = { paused: false, stopped: false, stopCount: 0, tokenId: 0n, bal: { [W.hsk]: 0n, [W.usd]: 0n } as Record<string, bigint>, position: null as null | { amount0: bigint; amount1: bigint; fees0: bigint; fees1: bigint } };
+  const c = { net: { chainId: 133 }, pub: { readContract: async ({ functionName, address }: { functionName: string; address: string }) =>
+    (functionName === 'getMandate' ? mandate : functionName === 'balanceOf' ? v.bal[address] : functionName in v ? (v as any)[functionName] : 0n) } } as unknown as Clients;
   const tx = { send: async (role: string, label: string, call: { functionName: string; args?: readonly unknown[] }) => {
     sends.push({ role, fn: call.functionName, args: call.args ?? [] });
     return { label, hash: `0x${String(sends.length).padStart(64, '0')}`, link: 'stub', gasUsed: 0n, gasWei: 0n, role };
@@ -47,10 +49,12 @@ function harness(settingsFile = join(mkdtempSync(join(tmpdir(), 'ballast-set-'))
   // the real Desk (only its settings and ledger are used here; nothing reads the chain)
   const desk = new Desk(c, { vault: W.vault, hskIsToken0: true }, null as never,
     new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-srv-')), 'l.jsonl')), store.load() ?? { ...DEFAULT_SETTINGS }, tx, store);
+  // the desk's mark, as far as a withdrawal preview reads it (the vault's holdings by token)
+  desk.snapshot = async () => ({ tokenId: v.tokenId, state: { bal0: v.bal[W.hsk], bal1: v.bal[W.usd], position: v.position } }) as any;
   const parser = new SpyParser();
   let quote: FairQuote = replayQuote(0.08);
   const chat = new Chat(c, tx, desk, W, parser, async () => quote, () => now);
-  return { sends, desk, parser, chat, settingsFile, setQuote: (q: FairQuote) => { quote = q; }, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
+  return { sends, desk, parser, chat, settingsFile, v, setQuote: (q: FairQuote) => { quote = q; }, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
 }
 
 type Res = { status: number; body: any; headers: Record<string, string | string[] | undefined> };
@@ -191,19 +195,64 @@ describe('desk server: owner-signing boundary', () => {
     assert.equal(h.sends.length, 0);
   });
 
-  it('a band change previewed against one mandate is not signed over a newer one', async () => {
+  it('a band change writes only the band, so a limit changed after the preview cannot be written back', async () => {
     const a = await login();
     const { pending } = (await post('/api/chat', trusted(a), { text: 'Set my stop 8% below and 25% above' })).body;
-    h.setMandate({ maxAmount0: 1n }); // the owner tightened a limit elsewhere after the preview
+    assert.deepEqual(pending.calls.map((c: any) => [c.fn, c.args.length]), [['setStopBand', 2]], 'the preview names the exact call');
+    h.setMandate({ maxAmount0: 1n }); // the owner tightened a limit elsewhere after the preview (even if mined first)
     const r = await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest });
-    assert.deepEqual([r.status, r.body], [409, { error: 'mandate_changed' }]);
-    assert.equal(h.sends.length, 0, 'the old limits were not written back');
-    assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'no_pending', 'it must be previewed again');
-    const again = (await post('/api/chat', trusted(a), { text: 'Set my stop 8% below and 25% above' })).body.pending;
+    assert.equal(r.status, 200);
+    assert.deepEqual(h.sends.map((x) => x.fn), ['setStopBand']);
+    assert.deepEqual(h.sends[0].args, pending.calls[0].args, 'exactly the previewed band, and nothing else');
+  });
+
+  it('a band preview lives only as long as the quote it was priced from', async () => {
+    const a = await login();
+    h.setQuote({ ...replayQuote(0.08), at: Math.floor(Date.now() / 1000) - 20 });
+    const { pending } = (await post('/api/chat', trusted(a), { text: 'Set my stop 8% below and 25% above' })).body;
+    assert.ok(pending.expiresAt <= Date.now() + 10_500, 'expires when its quote turns 30s old, not after five minutes');
+    h.advance(11_000);
+    assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'expired');
+    assert.equal(h.sends.length, 0);
+  });
+
+  it('resume names the stop it lifts: previewed calls are re-resolved at confirmation, and a newer stop needs a new preview', async () => {
+    const a = await login();
+    Object.assign(h.v, { paused: true, stopped: true, stopCount: 3 });
+    const { pending } = (await post('/api/chat', trusted(a), { text: 'resume' })).body;
+    assert.deepEqual(pending.calls.map((c: any) => [c.fn, c.args]), [['setPaused', [false]], ['resume', [3]]]);
+    h.v.stopCount = 4; // stopped again (a keeper) after the preview
+    const r = await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest });
+    assert.deepEqual([r.status, r.body], [409, { error: 'action_changed' }]);
+    assert.equal(h.sends.length, 0);
+    const again = (await post('/api/chat', trusted(a), { text: 'resume' })).body.pending;
     assert.equal((await post('/api/confirm', trusted(a), { id: again.id, digest: again.digest })).status, 200);
-    assert.equal(h.sends.length, 1);
-    assert.equal(h.sends[0].fn, 'setMandate');
-    assert.equal((h.sends[0].args[0] as Mandate).maxAmount0, 1n, 'the signed mandate keeps the newer limit');
+    assert.deepEqual(h.sends.map((x) => [x.fn, x.args]), [['setPaused', [false]], ['resume', [4]]]);
+  });
+
+  it('withdraw previews its destination and maximum amounts, and never sends more than previewed', async () => {
+    const a = await login();
+    Object.assign(h.v, { tokenId: 7n, position: { amount0: 5n * 10n ** 18n, amount1: 300_000n, fees0: 10n ** 17n, fees1: 1_000n } });
+    h.v.bal[W.hsk] = 10n ** 18n; h.v.bal[W.usd] = 2_000_000n;
+    const { pending } = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body;
+    const max = { hsk: 10n ** 18n + 5n * 10n ** 18n + 10n ** 17n, usd: 2_000_000n + 300_000n + 1_000n };
+    assert.deepEqual(pending.calls.map((c: any) => [c.fn, ...c.args.map(String)]),
+      [['ownerClose'], ['withdraw', W.hsk, W.owner, String(max.hsk)], ['withdraw', W.usd, W.owner, String(max.usd)]]);
+    // after the close the vault holds more HSK than previewed (more flow) and less USDT
+    h.v.bal[W.hsk] = max.hsk + 10n ** 18n; h.v.bal[W.usd] = max.usd - 5n;
+    assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).status, 200);
+    assert.deepEqual(h.sends.map((x) => [x.fn, ...x.args.map(String)]),
+      [['ownerClose'], ['withdraw', W.hsk, W.owner, String(max.hsk)], ['withdraw', W.usd, W.owner, String(max.usd - 5n)]]);
+  });
+
+  it('a withdraw previewed with a position is refused once the position is gone (the call list changed)', async () => {
+    const a = await login();
+    Object.assign(h.v, { tokenId: 7n, position: { amount0: 10n ** 18n, amount1: 1n, fees0: 0n, fees1: 0n } });
+    const { pending } = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body;
+    Object.assign(h.v, { tokenId: 0n, position: null }); // the agent's exit closed it meanwhile
+    h.v.bal[W.hsk] = 10n ** 18n;
+    assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'action_changed');
+    assert.equal(h.sends.length, 0);
   });
 
   it('settings confirmed in chat survive a restart (the 1% loss limit stays 1%)', async () => {
