@@ -245,6 +245,31 @@ describe('journal: one mined transaction can settle two of ours', () => {
     assert.deepEqual(by, { '0x0a': ['replaced', '0x0c'], '0x0b': ['replaced', '0x0c'], '0x0c': ['success', null] });
     assert.deepEqual([j.pending(133).length, j.receipts().map((l) => l.hash)], [0, ['0x0c']]);
   });
+  it('a repriced deliberate refusal that also took our cancellation\'s nonce: one receipt, a repricing that keeps its refusal, in either order', () => {
+    for (const cancelFirst of [false, true]) {
+      const j = new TxJournal(), base = { chainId: 133, role: 'owner', nonce: 3 };
+      j.add({ ...base, hash: '0x0a', label: 'refused 0 → refused: BadRange', status: 'submitted', refusal: 'BadRange' });
+      j.add({ ...base, hash: '0x0b', label: 'cancel: refused 0 (owner-confirmed, nonce 3)', status: 'submitted', cancels: '0x0a' });
+      const repriced = () => j.add({ ...base, hash: '0x0c', label: 'refused 0 → refused: BadRange (repriced at nonce 3)', status: 'reverted', gasWei: '9', replaces: '0x0a', replacement: 'repriced', refusal: 'BadRange' });
+      const replaced = () => j.add({ ...base, hash: '0x0c', label: 'cancel: refused 0 (replaced at nonce 3)', status: 'reverted', gasWei: '9', replaces: '0x0b', replacement: 'replaced', refusal: undefined });
+      if (cancelFirst) { replaced(); repriced(); } else { repriced(); replaced(); }
+      const r = j.receipts();
+      assert.deepEqual(r.map((l) => [l.hash, l.replacement, l.replaces, refusalOf(l)]), [['0x0c', 'repriced', '0x0a', 'BadRange']], `cancel line ${cancelFirst ? 'first' : 'second'}`);
+      assert.deepEqual(j.latest().filter((l) => l.status === 'replaced').map((l) => [l.hash, l.by]), [['0x0a', '0x0c'], ['0x0b', '0x0c']]);
+    }
+  });
+  it('our own refusal mined at its nonce, which our cancellation of it also had: the receipt is that refusal, not the cancellation\'s replacement', () => {
+    for (const cancelFirst of [false, true]) {
+      const j = new TxJournal(), base = { chainId: 133, role: 'agent', nonce: 4 };
+      j.add({ ...base, hash: '0x0a', label: 'refused 17 → refused: BadRange', status: 'submitted', refusal: 'BadRange' });
+      j.add({ ...base, hash: '0x0b', label: 'cancel: refused 17 (owner-confirmed, nonce 4)', status: 'signed', cancels: '0x0a' });
+      const own = () => j.add({ ...base, hash: '0x0a', label: 'refused 17 → refused: BadRange', status: 'reverted', gasWei: '9' });
+      const replaced = () => j.add({ ...base, hash: '0x0a', label: 'cancel: refused 17 (owner-confirmed, nonce 4) (replaced at nonce 4)', status: 'reverted', gasWei: '9', replaces: '0x0b', replacement: 'replaced', refusal: undefined });
+      if (cancelFirst) { replaced(); own(); } else { own(); replaced(); }
+      assert.deepEqual(j.receipts().map((l) => [l.hash, l.label, l.replaces, refusalOf(l)]), [['0x0a', 'refused 17 → refused: BadRange', undefined, 'BadRange']], `cancel line ${cancelFirst ? 'first' : 'second'}`);
+      assert.deepEqual(j.latest().filter((l) => l.status === 'replaced').map((l) => [l.hash, l.by]), [['0x0b', '0x0a']]);
+    }
+  });
 });
 
 describe('journal: what counts as a receipt', () => {
