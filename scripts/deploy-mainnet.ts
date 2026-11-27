@@ -4,6 +4,7 @@
 //   BALLAST_NETWORK=fork FORK_CHAIN=177 RPC_URL=http://127.0.0.1:8546 npx tsx --test test/mainnet-fork.test.ts
 // DRY_RUN=1 prints the gas and HSK the deployment needs at today's gas price, and sends nothing.
 //   BALLAST_NETWORK=mainnet DRY_RUN=1 OWNER_ADDRESS=0x... npx tsx scripts/deploy-mainnet.ts
+import { writeFileSync } from 'node:fs';
 import { formatEther, formatGwei, parseUnits, encodeDeployData, type Address } from 'viem';
 import { poolAbi, vaultArtifact } from '../src/abi.js';
 import { MAINNET_WHSK_USDT, networkFromEnv, addressLink } from '../src/config.js';
@@ -41,6 +42,8 @@ if (process.env.DRY_RUN === '1') {
   const gas = await c.pub.estimateGas({ account: owner, data: encodeDeployData({ abi: art.abi, bytecode: art.bytecode, args: args as any }) });
   const price = await c.pub.getGasPrice();
   console.log(`deploy gas ${gas} at ${formatGwei(price)} gwei = ${formatEther(gas * price)} HSK (owner ${owner}; nothing sent)`);
+  if (net.chainId === 177) writeFileSync('runs/mainnet-deploy-estimate.json', JSON.stringify({
+    at: new Date().toISOString(), block: Number(await c.pub.getBlockNumber()), gas: gas.toString(), gasPriceWei: price.toString(), hsk: formatEther(gas * price) }, null, 1) + '\n');
   process.exit(0);
 }
 const tx = new Tx(c);

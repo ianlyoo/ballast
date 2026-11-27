@@ -1,0 +1,30 @@
+{
+ "chainId": 133,
+ "block": 36287738,
+ "readAt": "2026-11-27T06:48:55.465Z",
+ "whsk": "0xCA8aAceEC5Db1e91B9Ed3a344bA026c4a2B3ebF6",
+ "usdt": "0x98b6173a8b7dfc52ce8bc88f1184a918a1ccaa4f",
+ "pools": [
+  {
+   "fee": 500,
+   "address": "0xff2b7E501C870980Bf5641B4a70D0F9fb0f6f6ab",
+   "tick": -43589,
+   "liquidity": "4357594644943231824550",
+   "usdtPerWhsk": 78.15406489513887
+  },
+  {
+   "fee": 3000,
+   "address": "0xc076FB478b77633736738579c7f48D2539604a50",
+   "tick": -39931,
+   "liquidity": "3231210257071971233662",
+   "usdtPerWhsk": 54.21189548777443
+  },
+  {
+   "fee": 10000,
+   "address": "0xEcb84943b34b31A0eAD637D073Bf6AB891c277Fc",
+   "tick": -43639,
+   "liquidity": "0",
+   "usdtPerWhsk": 78.5457941405307
+  }
+ ]
+}
