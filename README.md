@@ -11,7 +11,7 @@ Ballast is an agent that sits on the maker side of HSKSwap (HSK Chain's Uniswap�
 
 You set the mandate in plain English: *"tighten my stop: 8% below and 25% above"*, *"set my loss limit to 1% against holding"*, *"how am I doing against holding?"*. Anything that changes the on‑chain rules waits for your signature.
 
-> Built for the HSK Chain Horizon Hackathon · Seoul, Track 1 (AI Agent Trading). Live on HSK Chain testnet (chain 133) on the real HSKSwap factory, position manager and router, with a **disclosed mock WHSK/USDT pair** (why, just below). Prices come from the real exchanges, the flow is a replay of real mainnet swaps, and a read‑only screen compares the real mainnet pool with the exchange price.
+> Built for the HSK Chain Horizon Hackathon · Seoul, Track 1 (AI Agent Trading). Run live on HSK Chain testnet (chain 133) by an earlier build (`runs/testnet-3`; the current build is shown on forks of testnet until testnet gas arrives, see Results) on the real HSKSwap factory, position manager and router, with a **disclosed mock WHSK/USDT pair** (why, just below). Prices come from the real exchanges, the flow is a replay of real mainnet swaps, and a read‑only screen compares the real mainnet pool with the exchange price.
 
 <!-- fig:pairs -->
 Testnet does have WHSK/USDT pools, but they trade far from the market. At testnet block 36287738 (`runs/testnet-pairs.json`, `scripts/testnet-pairs.ts`): the 0.05% pool at 78.15 USDT per WHSK, the 0.3% pool at 54.21 USDT per WHSK, against 0.080‑ish on exchanges in the run. A desk anchored to the exchange price would see a permanent gap of about 681×, so the mock pair opens at the real price instead.
@@ -170,9 +170,9 @@ This gate found a real bug: with a price limit the router can spend less than it
   - a **synthetic** crash (−2% → −22%), with the agent online for the first two steps and offline after.
 
   `demo/path.json` labels each step.
-- **The demo server holds the testnet owner key** so the owner can confirm from chat. A real deployment has the owner's wallet sign. The server binds to 127.0.0.1 and trusts no request by default: a session exists only after the one-time link it writes to `.ballast/login-url` (mode 0600) is opened. The token sits in the link's fragment, which a browser never sends; the page trades it once for a session that the tab keeps in `sessionStorage` and sends as a bearer header. There is no cookie: browsers send a host's cookies to every port on it, so a cookie would reach any other local service the operator visits (`scripts/browser-isolation.ts` checks this in a real browser next to a second local service: `runs/browser/isolation.json`). Every write must carry this listener's Host and Origin, a JSON body and the session. A confirmation must name the exact calls previewed in the same session (random id plus a digest of the chain, the vault and the call list), once, within five minutes. A band change writes only the band, and its preview expires with the price it was computed from (30 s). A resume names the stop it lifts. A withdrawal sends the owner at most the previewed amounts. Processes running as the operator's own user can read the link file and are out of scope. `test/server.test.ts` sends each kind of untrusted request and asserts that neither the chat nor the signer is reached.
+- **The demo server holds the testnet owner key** so the owner can confirm from chat. A real deployment has the owner's wallet sign. The server binds to 127.0.0.1 and trusts no request by default: a session exists only after the one-time link it writes to `.ballast/login-url` (mode 0600) is opened. The token sits in the link's fragment, which a browser never sends; the page trades it once for a session that the tab keeps in `sessionStorage` and sends as a bearer header. There is no cookie: browsers send a host's cookies to every port on it, so a cookie would reach any other local service the operator visits (`scripts/browser-isolation.ts` checks this in a real browser next to a second local service: `runs/browser/isolation.json`). Every write must carry this listener's Host and Origin, a JSON body and the session. A confirmation must name the exact calls previewed in the same session (random id plus a digest of the chain, the vault and the call list), once, within five minutes. A band change writes only the band; its preview expires with the price it was computed from (30 s), and it is not signed after that. A resume names the stop it lifts. A withdrawal sends the owner at most the previewed amounts, and one that closes a position names it: a different position, or none, at the confirmation means a new preview. **Trust boundary:** as with any local wallet, every process running as the operator's own OS user is inside it. Such a process can read the link file and whatever key the server was given, and nothing here defends against it. What is defended against is everything outside that user: other sites in the browser, other local services, and other users of the machine. `test/server.test.ts` sends each kind of untrusted request and asserts that neither the chat nor the signer is reached.
 - **Mainnet is not deployed.** What exists is:
-  - a deploy script, tested on a fork of mainnet against the real WHSK/USDT pool (`test/mainnet-fork.test.ts`) and priced by a dry run;
+  - a deploy script, tested on a fork of mainnet against the real WHSK/USDT pool (`test/mainnet-fork.test.ts`) and priced by a dry run. It journals to one file per chain and key, so a run interrupted after broadcasting recovers its vault on the next run instead of deploying it twice;
   - the read‑only screen above.
 
 ## Run it
@@ -182,10 +182,11 @@ npm install
 npx hardhat compile
 
 npx tsx --test test/policy.test.ts                                              # pure: policy, tick conversions, chat parser
-npx tsx --test test/server.test.ts test/market.test.ts test/journal.test.ts test/keys.test.ts test/intent.test.ts test/errors.test.ts
+npx tsx --test test/server.test.ts test/market.test.ts test/reconcile.test.ts test/keys.test.ts test/intent.test.ts test/errors.test.ts
 FORK_BLOCK=36282525 npx hardhat node --port 8545                                # fork of HSK testnet
 RPC_URL=http://127.0.0.1:8545 npx tsx --test test/gate1.test.ts
 RPC_URL=http://127.0.0.1:8545 npx tsx --test test/vault.test.ts
+RPC_URL=http://127.0.0.1:8545 npx tsx --test test/journal.test.ts               # the transaction journal (each suite on its own)
 FORK_URL=https://mainnet.hsk.xyz FORK_CHAIN=177 npx hardhat node --port 8546    # fork of HSK mainnet
 FORK_CHAIN=177 RPC_URL=http://127.0.0.1:8546 npx tsx --test test/mainnet-fork.test.ts
 
@@ -195,8 +196,9 @@ BALLAST_NETWORK=testnet npx tsx scripts/demo.ts
 
 # chat + dashboard on a deployed world, ticking against the live HSK price
 BALLAST_NETWORK=testnet npx tsx server/index.ts            # http://127.0.0.1:8787
-# WORLD defaults to the newest runs/testnet-N; the server reads that vault's code first and refuses one from an
-# earlier build (testnet-3 today). Then open the one-time sign-in link it writes to .ballast/login-url.
+# WORLD defaults to this network's last completed demo run (runs/<network>-latest.json, written when the demo
+# completes; testnet-3 today); the server reads that vault's code first and refuses one from an earlier build
+# (testnet-3 is one). Then open the one-time sign-in link it writes to .ballast/login-url.
 # the sign-in in a real browser beside a second local service (stub desk, sends nothing)
 CHROME=/path/to/chrome-headless-shell OUT=runs/browser/isolation.json npx tsx scripts/browser-isolation.ts
 
