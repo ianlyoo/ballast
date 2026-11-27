@@ -98,7 +98,8 @@ describe('BallastVault on an HSK testnet fork', () => {
     assert.ok(snap.feesUsd > 0.5, `fees owed ${snap.feesUsd}`);
     await warp(c, 61);
     const id = await read<bigint>(w.vault, V, 'tokenId');
-    const h = await (await c.wallet('owner')).writeContract({ address: w.vault, abi: V, functionName: 'ownerClose', args: [] } as any);
+    await reverts(sim('owner', 'ownerClose', [id + 1n]), 'PositionChanged'); // a close previewed against another position
+    const h = await (await c.wallet('owner')).writeContract({ address: w.vault, abi: V, functionName: 'ownerClose', args: [id] } as any);
     const rc = await c.pub.waitForTransactionReceipt({ hash: h });
     const ev = parseEventLogs({ abi: V, logs: rc.logs, eventName: 'PositionClosed' })[0] as any;
     assert.equal(ev.args.tokenId, id);

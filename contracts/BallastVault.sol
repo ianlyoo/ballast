@@ -105,6 +105,7 @@ contract BallastVault is ReentrancyGuard {
     error NotStopped();
     error NotPoolToken();
     error StaleStop(uint32 current);
+    error PositionChanged(uint256 current);
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -178,8 +179,10 @@ contract BallastVault is ReentrancyGuard {
         emit Resumed();
     }
 
-    /// The owner may close the position at any time, whatever the mandate says.
-    function ownerClose() external onlyOwner nonReentrant {
+    /// The owner may close the position at any time, whatever the mandate says: the one it names, so a close
+    /// confirmed against one position never closes another the agent opened since.
+    function ownerClose(uint256 expectedTokenId) external onlyOwner nonReentrant {
+        if (tokenId != expectedTokenId) revert PositionChanged(tokenId);
         _closePosition();
     }
 
