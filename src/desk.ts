@@ -184,7 +184,7 @@ export class Desk {
     return { action, entry };
   }
 
-  private async send(label: string, functionName: string, args: unknown[], bound?: { gas: bigint; notAfter: number } & FeeCap): Promise<Sent> {
+  private async send(label: string, functionName: string, args: unknown[], bound?: { gas?: bigint; notAfter: number } & Partial<FeeCap>): Promise<Sent> {
     const r = await this.tx.send('agent', label, { address: this.cfg.vault, abi: this.vaultAbi, functionName, args, ...bound });
     return { label: r.label, hash: r.hash, link: r.link, gasWei: r.gasWei.toString() };
   }
@@ -204,13 +204,14 @@ export class Desk {
 
   /// Sends the action's legs, pushing each into `txs` as its receipt arrives. A hold sends nothing: its reason
   /// and inputs are recorded in the desk's ledger only. Returns a replacement reason, if any.
-  /// `notAfter` is when the quote the action was priced at expires: a rebalance is not signed after it (setup.ts).
-  /// An exit is not held back by it: the pull reads no price, and the sale is bounded by the TWAP on chain.
+  /// `notAfter` is when the quote the action was priced at expires: a rebalance, and the pull an agent loss limit
+  /// decided on that mark, reach no node after it (setup.ts). The sale after a stop is not held back by it: it is
+  /// bounded by the TWAP on chain, and a stop must be able to finish.
   private async execute(a: Action, noteHash: Hex, fees: FeeCap, txs: Sent[], notAfter: number): Promise<string | undefined> {
     if (a.kind === 'hold') return undefined;
     if (a.kind === 'exit') {
       // exit = two receipts: pull all liquidity (the vault stops), then sell the risk token within the TWAP bound
-      if (a.pull) txs.push(await this.send('pull liquidity (agent loss limit)', 'pullLiquidity', [noteHash]));
+      if (a.pull) txs.push(await this.send('pull liquidity (agent loss limit)', 'pullLiquidity', [noteHash], { notAfter }));
       const why = await this.wouldRevert('exitSwap', [noteHash]);
       if (why === null) txs.push(await this.send('exit swap to USDT', 'exitSwap', [noteHash]));
       return why === 'NothingToSell' ? `${a.reason} Nothing sold: the pool is already past the bound (maxSwapMove from the TWAP); waiting.`

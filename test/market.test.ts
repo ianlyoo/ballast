@@ -51,16 +51,17 @@ describe('desk: the price a decision acts on', () => {
       stopped: false, paused: false, secondsSinceRebalance: 1000, gasLeftWei: 10n ** 18n, gasReserveWei: 10n ** 15n, sendCostWei: 10n ** 15n, riskUsd: 800 };
   };
   /// A desk on stubs whose first chain read takes `slowMs`; the feed's quotes are dated `ages` seconds before "now".
-  function rig(slowMs: number, ages: number[]) {
+  function rig(slowMs: number, ages: number[], over: Record<string, unknown> = {}) {
     let clock = T0, reads = 0;
     const sends: string[] = [], quotes: FairQuote[] = [], deadlines: (number | undefined)[] = [];
     const feed = { next: async () => { const q = { price: 0.08, source: 'test', at: clock / 1000 - ages[quotes.length] }; quotes.push(q); return q; } };
     const tx = { reconcile: async () => [], send: async (_r: string, label: string, req: { notAfter?: number }) => { sends.push(label); deadlines.push(req.notAfter); return { label, hash: '0x1', link: '', gasWei: 0n }; } } as unknown as Tx;
-    const desk = new Desk({ net: { chainId: 133 } } as unknown as Clients, { vault: '0x00000000000000000000000000000000000000a1', hskIsToken0: false },
+    const c = { net: { chainId: 133 }, account: async () => ({ address: '0x00000000000000000000000000000000000000f1' }), pub: { simulateContract: async () => ({}) } };
+    const desk = new Desk(c as unknown as Clients, { vault: '0x00000000000000000000000000000000000000a1', hskIsToken0: false },
       feed, new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-desk-')), 'l.jsonl')), { ...DEFAULT_SETTINGS }, tx);
     desk.snapshot = async (fair: number, at?: number) => {
       if (reads++ === 0) clock += slowMs;
-      return { state: state(), tokenId: 0n, fees: { maxFeePerGas: 1n, maxPriorityFeePerGas: 1n }, counters: NO_FLOWS, fair, priceAt: at ?? 0, block: 1,
+      return { state: { ...state(), ...over }, tokenId: over.position ? 1n : 0n, fees: { maxFeePerGas: 1n, maxPriorityFeePerGas: 1n }, counters: NO_FLOWS, fair, priceAt: at ?? 0, block: 1,
         navUsd: 0, principalUsd: 0, feesUsd: 0, capitalUsd: 0, holdUsd: 0, gasUsd: 0, vsCapitalUsd: 0, vsHoldUsd: 0, vsHoldPct: 0 } as any;
     };
     const realNow = Date.now;
@@ -75,6 +76,15 @@ describe('desk: the price a decision acts on', () => {
     assert.equal((entry.facts as any).quote.at, r.quotes[1].at, 'the decision and its note use the fresh quote');
     assert.equal(r.sends.length, 1);
     assert.deepEqual(r.deadlines, [(r.quotes[1].at + MAX_QUOTE_AGE_S) * 1000], 'the send carries the quote\'s expiry into signing');
+  });
+
+  it('a loss-limit exit is priced too: its pull carries the quote\'s expiry; the sale after it is bounded on chain instead', async () => {
+    const position = { tickLower: 0, tickUpper: 60, amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n };
+    const r = rig(0, [1], { lossVsHoldPct: 10, position });
+    const { action } = await r.run();
+    assert.equal(action.kind, 'exit');
+    assert.deepEqual(r.sends, ['pull liquidity (agent loss limit)', 'exit swap to USDT']);
+    assert.deepEqual(r.deadlines, [(r.quotes[0].at + MAX_QUOTE_AGE_S) * 1000, undefined]);
   });
 
   it('if the replacement is stale too, it holds and sends nothing', async () => {
