@@ -19,6 +19,7 @@ type Call = { address: Address; abi: Abi | readonly unknown[]; functionName: str
   gas?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint; // a bounded send: at most gas × maxFeePerGas
   notAfter?: number }; // ms epoch: a price-dependent send is not signed after the price it rests on expires
 type Raw = { to?: Address; data?: Hex; value?: bigint; gas?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint; notAfter?: number };
+const expired = (notAfter?: number) => notAfter !== undefined && Date.now() > notAfter;
 type Mined = { hash: Hex; from: Address; to: Address | null; input: Hex; value: bigint; nonce: number };
 
 /// How the transaction mined at a nonce relates to the one we signed for it (viem's rule for its own wait):
@@ -41,8 +42,28 @@ export class Tx {
   constructor(private c: Clients, private quiet = false, public journal = new TxJournal(), private receiptTimeoutMs = 120_000) {}
   get gas(): bigint { return this.log.reduce((a, r) => a + r.gasUsed, 0n); }
 
-  /// The broadcast itself (a test can lose its answer).
+  /// The broadcast itself (a test can lose its answer). Reached only through `offer`.
   protected async broadcast(raw: Hex): Promise<void> { await this.c.pub.sendRawTransaction({ serializedTransaction: raw }); }
+
+  // The boundary. Every signature this code asks for goes through `sign`, and every offer of signed bytes to a
+  // node through `offer`; nothing else in the code base calls a signer or sends raw bytes. A deadline (`notAfter`,
+  // when the mark a send was priced from expires) is checked by both, immediately before the call, with no
+  // await between the check and the call: no signer is asked, and no node first handed a send, after it.
+
+  /// Asks the wallet to sign, checking the deadline right before and again when the signature returns (a
+  /// signature that came back late is discarded: it was never journaled or offered, so it initiated nothing).
+  private async sign(w: { signTransaction: (r: any) => Promise<Hex> }, req: unknown, notAfter?: number): Promise<Hex> {
+    if (expired(notAfter)) throw new CodedError('quote:expired');
+    const raw = await w.signTransaction(req);
+    if (expired(notAfter)) throw new CodedError('quote:expired');
+    return raw;
+  }
+  /// Hands signed bytes to the node, unless this would be a first offer after the deadline: then it returns
+  /// null without calling the node (the caller records that). `first` is false for bytes a node acknowledged.
+  private offer(raw: Hex, notAfter: number | undefined, first: boolean): Promise<void> | null {
+    if (first && expired(notAfter)) return null;
+    return this.broadcast(raw);
+  }
 
   private async submit(role: Role, label: string, { notAfter, ...call }: Raw, mark: Pick<JournalLine, 'refusal' | 'intent'> = {}): Promise<Hex> {
     const w = await this.c.wallet(role);
@@ -51,14 +72,14 @@ export class Tx {
     const nonce = await this.c.pub.getTransactionCount({ address: from, blockTag: 'pending' });
     const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, ...call, nonce } as any);
     const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
-    const raw = await w.signTransaction(req as any); // (viem asks the node for the chain id here: a round trip)
-    // every request above can be slow: the deadline is checked after the last of them; from here to the first
-    // broadcast there is only one journal line. A signature that is never sent initiates nothing.
-    if (notAfter !== undefined && Date.now() > notAfter) throw new CodedError('quote:expired');
+    const raw = await this.sign(w, req, notAfter);
     const hash = keccak256(raw);
     const base = { chainId: this.c.net.chainId, hash, role, label, nonce, from, ...mark, ...(notAfter !== undefined ? { notAfter } : {}) };
     this.journal.add({ ...base, status: 'signed', raw, sentBlock });
-    await this.broadcast(raw);
+    const sent = this.offer(raw, notAfter, true);
+    // the deadline passed while the line was written: known never offered, so it ends here (its nonce stays free)
+    if (!sent) { this.journal.add({ ...base, status: 'unsent' }); throw new CodedError('quote:expired'); }
+    await sent;
     this.journal.add({ ...base, status: 'submitted' });
     return hash;
   }
@@ -163,10 +184,10 @@ export class Tx {
     const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, to: l.from as Address, value: 0n, nonce: l.nonce!, gas: 21_000n,
       ...(ours.maxFeePerGas !== undefined ? { maxFeePerGas: fee(ours.maxFeePerGas), maxPriorityFeePerGas: fee(ours.maxPriorityFeePerGas) } : { gasPrice: fee(ours.gasPrice) }) } as any);
     const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
-    const raw = await w.signTransaction(req as any);
+    const raw = await this.sign(w, req);
     const base = { chainId: this.c.net.chainId, hash: keccak256(raw), role: l.role, label: `cancel: ${l.label} (its price expired before any node had it)`, nonce: l.nonce, from: l.from, cancels: l.hash };
     this.journal.add({ ...base, status: 'signed', raw, sentBlock });
-    await this.broadcast(raw);
+    await this.offer(raw, undefined, true);
     this.journal.add({ ...base, status: 'submitted' });
   }
 
@@ -197,8 +218,8 @@ export class Tx {
       // a nonce that just got used, settles nothing either way; the next pass looks again). A price-dependent
       // send no node ever acknowledged is not offered after its deadline: it is cancelled at its nonce instead.
       if (!known && l.raw) {
-        const expired = l.notAfter !== undefined && Date.now() > l.notAfter && l.status === 'signed';
-        if (!expired) await this.broadcast(l.raw as Hex).catch(() => undefined);
+        const sent = this.offer(l.raw as Hex, l.notAfter, l.status === 'signed');
+        if (sent) await sent.catch(() => undefined);
         else if (!this.journal.lines().some((x) => x.cancels?.toLowerCase() === l.hash.toLowerCase())) await this.cancel(l).catch(() => undefined);
       }
       open.push(l);

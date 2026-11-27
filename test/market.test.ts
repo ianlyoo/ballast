@@ -10,7 +10,7 @@ import { FlowBook, NO_FLOWS } from '../src/flows.js';
 import { Ledger } from '../src/ledger.js';
 import { isFresh, MAX_QUOTE_AGE_S, quoteFromBook, type FairQuote } from '../src/market.js';
 import { DEFAULT_SETTINGS, tickForUsdPrice } from '../src/policy.js';
-import type { Tx } from '../src/setup.js';
+import { Tx } from '../src/setup.js';
 import type { Clients } from '../src/wallet.js';
 
 const now = 1_795_759_340;
@@ -85,6 +85,26 @@ describe('desk: the price a decision acts on', () => {
     assert.equal(action.kind, 'exit');
     assert.deepEqual(r.sends, ['pull liquidity (agent loss limit)', 'exit swap to USDT']);
     assert.deepEqual(r.deadlines, [(r.quotes[0].at + MAX_QUOTE_AGE_S) * 1000, undefined]);
+  });
+
+  it('a loss-limit exit through the real sender, with a 31 s preparation: the signer is never asked and nothing is offered', async () => {
+    let clock = T0;
+    const signedAt: number[] = [], offered: number[] = [];
+    const feed = { next: async () => ({ price: 0.08, source: 'test', at: clock / 1000 }) };
+    const account = { address: '0x00000000000000000000000000000000000000f1' };
+    const c = { net: { chainId: 133, name: 'fork' }, account: async () => account,
+      wallet: async () => ({ account, chain: {}, prepareTransactionRequest: async (r: object) => { clock += 31_000; return r; },
+        signTransaction: async () => { signedAt.push(clock); return '0xc0'; } }),
+      pub: { simulateContract: async () => ({}), getBlockNumber: async () => 1n, getTransactionCount: async () => 1,
+        sendRawTransaction: async () => { offered.push(clock); return '0x01'; } } } as unknown as Clients;
+    const desk = new Desk(c, { vault: '0x00000000000000000000000000000000000000a1', hskIsToken0: false }, feed,
+      new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-desk-')), 'l.jsonl')), { ...DEFAULT_SETTINGS }, new Tx(c, true));
+    const position = { tickLower: 0, tickUpper: 60, amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n };
+    desk.snapshot = async (fair: number, at?: number) => ({ state: { ...state(), lossVsHoldPct: 10, position }, tokenId: 1n, fees: { maxFeePerGas: 1n, maxPriorityFeePerGas: 1n },
+      counters: NO_FLOWS, fair, priceAt: at ?? 0, block: 1, navUsd: 0, principalUsd: 0, feesUsd: 0, capitalUsd: 0, holdUsd: 0, gasUsd: 0, vsCapitalUsd: 0, vsHoldUsd: 0, vsHoldPct: 0 } as any);
+    const realNow = Date.now; Date.now = () => clock;
+    try { await desk.tick().catch(() => undefined); } finally { Date.now = realNow; }
+    assert.deepEqual([signedAt, offered], [[], []]);
   });
 
   it('if the replacement is stale too, it holds and sends nothing', async () => {

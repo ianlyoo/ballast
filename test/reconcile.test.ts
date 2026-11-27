@@ -2,6 +2,8 @@
 // what one RPC node says, pass after pass. The same code runs against the forks in journal.test.ts.
 //   npx tsx --test test/reconcile.test.ts
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { parseTransaction, serializeTransaction, TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
 import { refusalOf, TxJournal } from '../src/journal.js';
@@ -113,39 +115,60 @@ describe('reconcile: a repriced deliberate refusal is still that refusal', () =>
   });
 });
 
-describe('a price-dependent send does not reach a node after its price expires', () => {
-  it('a deadline that passes while the send is being prepared stops it before any broadcast; nothing is journaled', async () => {
-    let clock = 1_795_759_340_000, signed = 0;
-    const n = node({ head: 12n, receipts: {}, countAt: () => 5 });
-    const wallet = { account: { address: FROM }, chain: {}, prepareTransactionRequest: async (r: object) => { clock += 31_000; return r; },
-      signTransaction: async () => { signed++; return RAW; } };
-    const c = { ...n.c, wallet: async () => wallet } as unknown as Clients;
-    const j = new TxJournal();
-    const realNow = Date.now; Date.now = () => clock;
-    try {
-      const notAfter = clock + 30_000; // a quote 0 s old at the decision, 31 s old once the send is prepared
-      await assert.rejects(new Tx(c, true, j).send('agent', 'rebalance', { address: FROM, abi: [{ type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'nonpayable' }], functionName: 'f', notAfter }),
-        (e: any) => e.code === 'quote:expired');
-    } finally { Date.now = realNow; }
-    assert.ok(signed <= 1, 'a signature at most (it initiates nothing)');
-    assert.deepEqual([n.calls.rebroadcast, j.lines()], [[], []], 'nothing broadcast or journaled');
+describe('the deadline is a property of the signer and the first offer: neither is reached after it', () => {
+  it('the boundary is the only way to a signer or a node: no other source calls one', () => {
+    const files = ['src', 'server', 'scripts'].flatMap((d) => readdirSync(d, { recursive: true }).map(String).filter((f) => f.endsWith('.ts')).map((f) => join(d, f)));
+    const reach = /\.(signTransaction|sendRawTransaction|sendTransaction|writeContract|deployContract|signMessage|signTypedData)\(/g;
+    const found = files.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(reach)].map((m) => `${f}: ${m[1]}`));
+    assert.deepEqual(found, ['src/setup.ts: sendRawTransaction', 'src/setup.ts: signTransaction'], 'Tx.broadcast (behind offer) and Tx.sign');
   });
-});
-
-describe('a deadline-bearing send reaches a node before its deadline or not at all', () => {
-  it('a slow block-number read: the deadline is checked after it, so nothing is broadcast or journaled', async () => {
-    const j = new TxJournal(), n = node({ head: 12n, receipts: {}, countAt: () => 5 });
-    let clock = 1_000_000, signed = 0, broadcast = 0;
-    const start = clock;
-    const pub = { ...n.c.pub, getBlockNumber: async () => { clock += 31_000; return 12n; }, sendRawTransaction: async () => { broadcast++; return OURS; } };
-    const c = { net: { chainId: 133 }, pub, wallet: async () => ({ account: { address: FROM }, chain: {}, prepareTransactionRequest: async (r: any) => r, signTransaction: async () => { signed++; return RAW; } }) };
-    const realNow = Date.now; Date.now = () => clock;
-    try {
-      await assert.rejects(new Tx(c as any, true, j).send('agent', 'rebalance', { address: FROM, abi: [{ type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'nonpayable' }], functionName: 'f', notAfter: start + 30_000 }),
-        (e: any) => e.code === 'quote:expired');
-    } finally { Date.now = realNow; }
-    assert.ok(signed <= 1);
-    assert.deepEqual([broadcast, j.lines().length], [0, 0]);
+  const F = { address: FROM, abi: [{ type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'nonpayable' }], functionName: 'f' } as const;
+  /// A sender on a stub node and wallet whose every step can cost time; records when the signer and the node
+  /// were first called (on the stub clock), and what the journal holds.
+  function rig(cost: { prepare?: number; block?: number; sign?: number; append?: number }, deadlineIn = 30_000) {
+    let clock = 1_000_000;
+    const start = clock, at = { sign: [] as number[], offer: [] as number[] };
+    const n = node({ head: 12n, receipts: {}, countAt: () => 5 });
+    const pub = { ...n.c.pub, getBlockNumber: async () => { clock += cost.block ?? 0; return 12n; },
+      sendRawTransaction: async () => { at.offer.push(clock - start); return OURS; },
+      waitForTransactionReceipt: async ({ hash }: any) => ({ transactionHash: hash, blockNumber: 13n, status: 'success', gasUsed: 1n, effectiveGasPrice: 1n }) };
+    const wallet = { account: { address: FROM }, chain: {}, prepareTransactionRequest: async (r: object) => { clock += cost.prepare ?? 0; return r; },
+      signTransaction: async () => { at.sign.push(clock - start); clock += cost.sign ?? 0; return RAW; } };
+    const j = new TxJournal(), add = j.add.bind(j);
+    j.add = (l) => { const r = add(l); clock += cost.append ?? 0; return r; };
+    const send = async () => {
+      const realNow = Date.now; Date.now = () => clock;
+      try { return await new Tx({ net: { chainId: 133 }, pub, wallet: async () => wallet } as unknown as Clients, true, j).send('agent', 'pull', { ...F, notAfter: start + deadlineIn }); }
+      catch (e: any) { return e.code as string; } finally { Date.now = realNow; }
+    };
+    return { j, at, send };
+  }
+  it('a slow preparation (31 s against 30 s): the signer is never asked; nothing is journaled or offered', async () => {
+    const r = rig({ prepare: 31_000 });
+    assert.equal(await r.send(), 'quote:expired');
+    assert.deepEqual([r.at.sign, r.at.offer, r.j.lines()], [[], [], []]);
+  });
+  it('a slow block-number read before signing: the signer is never asked', async () => {
+    const r = rig({ block: 31_000 });
+    assert.equal(await r.send(), 'quote:expired');
+    assert.deepEqual([r.at.sign, r.at.offer, r.j.lines()], [[], [], []]);
+  });
+  it('a signer that returns after the deadline: its signature is discarded, never journaled or offered', async () => {
+    const r = rig({ sign: 31_000 });
+    assert.equal(await r.send(), 'quote:expired');
+    assert.deepEqual([r.at.sign, r.at.offer, r.j.lines()], [[0], [], []]);
+  });
+  it('the deadline passes while the signed line is written: never offered, and the line ends as unsent (nothing pending)', async () => {
+    const r = rig({ append: 2 }, 1); // the reviewer's probe: checked 1 ms before the deadline, a 2 ms append
+    assert.equal(await r.send(), 'quote:expired');
+    assert.deepEqual(r.at.offer, [], 'the node is never called');
+    assert.deepEqual(r.j.latest().map((l) => l.status), ['unsent']);
+    assert.deepEqual([r.j.pending(133), r.j.receipts()], [[], []]);
+  });
+  it('in time: signed and first offered at or before the deadline', async () => {
+    const r = rig({ prepare: 10_000, block: 10_000, sign: 1_000, append: 1_000 });
+    assert.equal(typeof (await r.send()), 'object');
+    assert.ok(r.at.offer.length === 1 && r.at.offer[0] <= 30_000 && r.at.sign[0] <= 30_000);
   });
 });
 

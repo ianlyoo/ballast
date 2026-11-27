@@ -7,7 +7,7 @@
 //     the fee the chain charged (and nothing else is counted);
 //   - no transaction is both a replaced original and a replacement, and none replaces itself;
 //   - nothing stays pending once the chain has settled it; nothing is pending at all after settling;
-//   - one signed send per key and nonce (the gate), apart from a cancellation of our own;
+//   - one signed send per key and nonce (the gate), apart from a cancellation of our own and a send known never offered;
 //   - a send with a deadline is never first offered to a node after it;
 //   - a repricing of a deliberate refusal keeps the refusal; any other replacement has none.
 //   SEEDS=500 npx tsx --test test/journal-model.test.ts
@@ -246,7 +246,8 @@ function check(chain: ModelChain, j: TxJournal, trace: string[]) {
   assert.deepEqual(j.pending(133).map((l) => l.hash), [], `still pending after the chain settled${ctx()}`);
   // the gate: one signed send per key and nonce, apart from our own cancellation of one
   const perNonce = new Map<string, number>();
-  for (const l of lines) if (l.status === 'signed' && !l.cancels) perNonce.set(`${l.from}:${l.nonce}`, (perNonce.get(`${l.from}:${l.nonce}`) ?? 0) + 1);
+  const unsent = new Set(latest.filter((l) => l.status === 'unsent').map((l) => l.hash));
+  for (const l of lines) if (l.status === 'signed' && !l.cancels && !unsent.has(l.hash)) perNonce.set(`${l.from}:${l.nonce}`, (perNonce.get(`${l.from}:${l.nonce}`) ?? 0) + 1);
   for (const [k, n] of perNonce) assert.equal(n, 1, `two sends signed for ${k}${ctx()}`);
   // a deadline is about the first offer to a node
   for (const l of lines) if (l.status === 'signed' && l.notAfter !== undefined) {
