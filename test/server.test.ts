@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { chatApi, createApp } from '../server/app.js';
 import { Chat, PENDING_TTL_MS } from '../src/chat.js';
-import type { Desk } from '../src/desk.js';
+import { Desk } from '../src/desk.js';
+import { SettingsStore } from '../src/settings.js';
 import { RulesParser, type Parsed } from '../src/intent.js';
 import { Ledger } from '../src/ledger.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
@@ -30,7 +31,7 @@ class SpyParser extends RulesParser {
 
 type Send = { role: string; fn: string; args: readonly unknown[] };
 
-function harness() {
+function harness(settingsFile = join(mkdtempSync(join(tmpdir(), 'ballast-set-')), 'settings.json')) {
   const sends: Send[] = [];
   let mandate: Mandate = { maxAmount0: 10n ** 24n, maxAmount1: 10n ** 12n, maxSwapIn0: 10n ** 24n, maxSwapIn1: 10n ** 12n, minWidth: 120, maxWidth: 2000,
     maxSpotTwapGap: 400, maxSwapMove: 800, stopLower: -27000, stopUpper: -24000, minInterval: 60, twapWindow: 60 };
@@ -41,10 +42,13 @@ function harness() {
     sends.push({ role, fn: call.functionName, args: call.args ?? [] });
     return { label, hash: `0x${String(sends.length).padStart(64, '0')}`, link: 'stub', gasUsed: 0n, gasWei: 0n, role };
   } } as unknown as Tx;
-  const desk = { settings: { ...DEFAULT_SETTINGS }, ledger: new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-srv-')), 'l.jsonl')) } as unknown as Desk;
+  const store = new SettingsStore(settingsFile, 133, W.vault);
+  // the real Desk (only its settings and ledger are used here; nothing reads the chain)
+  const desk = new Desk(c, { vault: W.vault, hskIsToken0: true, start: { amount0: 0n, amount1: 0n }, startFair: 0.08 }, null as never,
+    new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-srv-')), 'l.jsonl')), store.load() ?? { ...DEFAULT_SETTINGS }, tx, store);
   const parser = new SpyParser();
   const chat = new Chat(c, tx, desk, W, parser, () => now);
-  return { sends, desk, parser, chat, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
+  return { sends, desk, parser, chat, settingsFile, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
 }
 
 type Res = { status: number; body: any; headers: Record<string, string | string[] | undefined> };
@@ -191,6 +195,20 @@ describe('desk server: owner-signing boundary', () => {
     assert.equal(h.sends.length, 1);
     assert.equal(h.sends[0].fn, 'setMandate');
     assert.equal((h.sends[0].args[0] as Mandate).maxAmount0, 1n, 'the signed mandate keeps the newer limit');
+  });
+
+  it('settings confirmed in chat survive a restart (the 1% loss limit stays 1%)', async () => {
+    const a = await login();
+    assert.equal(h.desk.settings.lossLimitPct, 3);
+    await post('/api/chat', trusted(a), { text: 'Set my loss limit to 1% against holding' });
+    await post('/api/chat', trusted(a), { text: 'Use 40% of the funds' });
+    const restarted = harness(h.settingsFile); // a new process on the same file
+    assert.equal(restarted.desk.settings.lossLimitPct, 1);
+    assert.equal(restarted.desk.settings.sizePct, 40);
+    assert.equal(new SettingsStore(h.settingsFile, 177, W.vault).load(), null, 'another chain has its own settings');
+    const bad = await post('/api/chat', trusted(a), { text: 'Set my loss limit to 50%' });
+    assert.match(bad.body.reply, /Not changed/);
+    assert.equal(harness(h.settingsFile).desk.settings.lossLimitPct, 1, 'a refused change is not saved');
   });
 
   it('a server failure answers with a code, never upstream text', async () => {

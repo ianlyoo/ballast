@@ -9,6 +9,7 @@ import { amountsForLiquidity, priceFromSqrt, sqrtPriceAtTick } from './v3math.js
 import type { Clients } from './wallet.js';
 import { classify, CodedError } from './errors.js';
 import type { Tx } from './setup.js';
+import { checkSettings, type SettingsStore } from './settings.js';
 
 export interface DeskConfig {
   vault: Address;
@@ -31,7 +32,15 @@ type Sent = { label: string; hash: string; link: string; gasWei: string };
 
 export class Desk {
   private vaultAbi = vaultArtifact().abi;
-  constructor(private c: Clients, public cfg: DeskConfig, public feed: FairFeed, public ledger: Ledger, public settings: Settings, private tx: Tx) {}
+  constructor(private c: Clients, public cfg: DeskConfig, public feed: FairFeed, public ledger: Ledger, public settings: Settings, private tx: Tx,
+    private store?: SettingsStore) {}
+
+  /// The only way settings change: checked whole, applied, and saved (when the desk has a store) at once.
+  applySettings(next: Settings): void {
+    const s = checkSettings(next);
+    this.store?.save(s);
+    this.settings = s;
+  }
 
   get net(): NetworkConfig { return this.c.net; }
 

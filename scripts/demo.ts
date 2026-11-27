@@ -22,6 +22,7 @@ import { Ledger } from '../src/ledger.js';
 import { ReplayFeed } from '../src/market.js';
 import { DEFAULT_SETTINGS } from '../src/policy.js';
 import { DEMO_DEFAULTS, Tx, deployDemo, takerMoveTo, takerReplay, type TxRecord, type World } from '../src/setup.js';
+import { SettingsStore } from '../src/settings.js';
 import { clients } from '../src/wallet.js';
 import { amountsForLiquidity, sqrtPriceAtTick, sqrtPriceFromPrice } from '../src/v3math.js';
 
@@ -64,7 +65,7 @@ await pass(wait); // the new pool's TWAP needs one full window of history before
 
 const feed = new ReplayFeed(path.steps, path.history);
 const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
-  feed, ledger, { ...DEFAULT_SETTINGS }, tx);
+  feed, ledger, { ...DEFAULT_SETTINGS }, tx, new SettingsStore(`${runDir}/settings.json`, net.chainId, w.vault)); // the server resumes from it
 const chat = new Chat(c, tx, desk, w, await parserFromEnv());
 let beforeStress: Snapshot | null = null;
 let outageNoted = false;

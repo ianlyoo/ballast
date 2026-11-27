@@ -18,6 +18,7 @@ import { Ledger } from '../src/ledger.js';
 import { LiveFeed, ReplayFeed, type FairFeed } from '../src/market.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
 import { Tx, type World } from '../src/setup.js';
+import { SettingsStore } from '../src/settings.js';
 import { clients } from '../src/wallet.js';
 import { chatApi, createApp } from './app.js';
 
@@ -33,8 +34,12 @@ const ledger = new Ledger(process.env.LEDGER ?? join(worldDir, 'desk-ledger.json
 let feed: FairFeed;
 if (process.env.PATH_FILE) feed = ReplayFeed.fromFile(process.env.PATH_FILE);
 else { const f = new LiveFeed(); await f.seedHistory(); feed = f; }
+// the owner's settings for this vault, as last confirmed (by the run or by this server), before the first tick
+const store = new SettingsStore(join(worldDir, 'settings.json'), net.chainId, w.vault);
+const saved = store.load();
+console.log(saved ? `settings restored from ${store.file}` : 'no saved settings for this vault: defaults');
 const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
-  feed, ledger, { ...DEFAULT_SETTINGS }, tx);
+  feed, ledger, saved ?? { ...DEFAULT_SETTINGS }, tx, store);
 const chat = new Chat(c, tx, desk, w, await parserFromEnv());
 
 let fair = w.startFair;

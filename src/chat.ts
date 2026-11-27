@@ -8,6 +8,7 @@ import type { Address } from 'viem';
 import { erc20Abi, vaultArtifact } from './abi.js';
 import type { Desk } from './desk.js';
 import { CodedError } from './errors.js';
+import { LIMITS, within } from './settings.js';
 import type { Intent, IntentParser } from './intent.js';
 import type { Mandate } from './policy.js';
 import { tickForUsdPrice } from './policy.js';
@@ -48,12 +49,16 @@ export class Chat {
     const s = this.desk.settings;
     switch (intent.kind) {
       case 'settings': {
-        const ch = intent.changes, done: string[] = [], refused: string[] = [];
+        const ch = intent.changes, done: string[] = [], refused: string[] = [], next = { ...s };
         const m = await this.mandate();
-        if (ch.sizePct !== undefined) (ch.sizePct >= 5 && ch.sizePct <= 100 ? (s.sizePct = ch.sizePct, done.push(`size ${ch.sizePct}% of the vault`)) : refused.push('size must be 5–100%'));
-        if (ch.intervalSec !== undefined) (ch.intervalSec >= m.minInterval ? (s.intervalSec = ch.intervalSec, done.push(`look every ${ch.intervalSec}s`)) : refused.push(`the vault allows at most one move per ${m.minInterval}s`));
-        if (ch.risk) { s.risk = ch.risk; done.push(`risk ${ch.risk} (${ch.risk === 'low' ? 'wider' : ch.risk === 'high' ? 'tighter' : 'medium'} range)`); }
-        if (ch.lossLimitPct !== undefined) (ch.lossLimitPct >= 0.5 && ch.lossLimitPct <= 20 ? (s.lossLimitPct = ch.lossLimitPct, done.push(`exit if ${ch.lossLimitPct}% behind holding`)) : refused.push('loss limit must be 0.5–20%'));
+        const [sz, iv, ll] = [LIMITS.sizePct, LIMITS.intervalSec, LIMITS.lossLimitPct];
+        if (ch.sizePct !== undefined) (within('sizePct', ch.sizePct) ? (next.sizePct = ch.sizePct, done.push(`size ${ch.sizePct}% of the vault`)) : refused.push(`size must be ${sz[0]}–${sz[1]}%`));
+        if (ch.intervalSec !== undefined) (!within('intervalSec', ch.intervalSec) ? refused.push(`the interval must be a whole number of seconds up to ${iv[1]}`)
+          : ch.intervalSec < m.minInterval ? refused.push(`the vault allows at most one move per ${m.minInterval}s`)
+          : (next.intervalSec = ch.intervalSec, done.push(`look every ${ch.intervalSec}s`)));
+        if (ch.risk) { next.risk = ch.risk; done.push(`risk ${ch.risk} (${ch.risk === 'low' ? 'wider' : ch.risk === 'high' ? 'tighter' : 'medium'} range)`); }
+        if (ch.lossLimitPct !== undefined) (within('lossLimitPct', ch.lossLimitPct) ? (next.lossLimitPct = ch.lossLimitPct, done.push(`exit if ${ch.lossLimitPct}% behind holding`)) : refused.push(`loss limit must be ${ll[0]}–${ll[1]}%`));
+        if (done.length) this.desk.applySettings(next); // saved before the reply says Done
         return { intent, reply: [done.length ? `Done: ${done.join(', ')}. Applies from the next tick.` : '', refused.length ? `Not changed: ${refused.join('; ')}.` : ''].filter(Boolean).join(' ') };
       }
       case 'stopBand': {
