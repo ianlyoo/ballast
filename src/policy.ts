@@ -42,7 +42,8 @@ export interface DeskState {
   stopped: boolean; paused: boolean;
   secondsSinceRebalance: number;
   gasLeftWei: bigint; // the agent key's native balance
-  gasReserveWei: bigint; // kept back so the exit can always be paid for
+  gasReserveWei: bigint; // kept back so the exit can always be paid for (exit gas at the fee cap)
+  sendCostWei: bigint; // the most one discretionary send can cost (its gas limit at the same fee cap)
   riskUsd: number; // idle risk token in the vault, valued at fair (what an exit still has to sell)
 }
 
@@ -101,9 +102,11 @@ export function decide(s: DeskState, settings: Settings): Action {
   if (!fairInBand) return s.position || s.riskUsd >= 0.01
     ? { kind: 'exit', pull: true, reason: 'Exchange price is outside the owner\'s stop band.', facts }
     : { kind: 'hold', reason: 'Exchange price is outside the owner\'s stop band; staying in USDT, not quoting.', facts };
-  // gas budget: below the reserve the desk stops quoting, so the exit above can always be paid for
-  if (s.gasLeftWei < s.gasReserveWei)
-    return { kind: 'hold', reason: `Gas budget: ${(Number(s.gasLeftWei) / 1e18).toFixed(4)} HSK left, below the ${(Number(s.gasReserveWei) / 1e18).toFixed(4)} HSK kept for an exit; not re-quoting.`, facts };
+  // gas budget: a discretionary send must leave the exit reserve intact even if it costs its full gas limit
+  if (s.gasLeftWei < s.sendCostWei + s.gasReserveWei) {
+    const hsk = (x: bigint) => (Number(x) / 1e18).toFixed(5);
+    return { kind: 'hold', reason: `Gas budget: ${hsk(s.gasLeftWei)} HSK left; a re-quote may cost up to ${hsk(s.sendCostWei)} HSK and ${hsk(s.gasReserveWei)} HSK stays kept for an exit; not re-quoting.`, facts };
+  }
 
   if (s.secondsSinceRebalance < Math.max(s.mandate.minInterval, settings.intervalSec))
     return { kind: 'hold', reason: 'Waiting: inside the trade-frequency limit.', facts };

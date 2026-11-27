@@ -14,7 +14,7 @@ const base = (o: Partial<DeskState> = {}): DeskState => {
     mandate: { maxAmount0: 10n ** 12n, maxAmount1: 10n ** 24n, maxSwapIn0: 10n ** 12n, maxSwapIn1: 10n ** 24n, minWidth: 120, maxWidth: 2000,
       maxSpotTwapGap: 400, maxSwapMove: 800, stopLower: t - 1500, stopUpper: t + 1500, minInterval: 60, twapWindow: 60 },
     stopped: false, paused: false, secondsSinceRebalance: 1000,
-    gasLeftWei: 10n ** 18n, gasReserveWei: 10n ** 15n, riskUsd: 800, ...o,
+    gasLeftWei: 10n ** 18n, gasReserveWei: 10n ** 15n, sendCostWei: 10n ** 15n, riskUsd: 800, ...o,
   };
 };
 
@@ -62,7 +62,13 @@ describe('policy', () => {
     assert.equal(a.kind, 'hold');
     assert.match(a.reason, /30 bps below exchanges, inside the 50 bps fee \+ buffer: no trade/);
   });
-  it('gas budget: below the exit reserve it stops quoting, but still exits', () => {
+  it('gas budget: a re-quote needs its full cost plus the exit reserve; below that it holds, but still exits', () => {
+    const need = { gasReserveWei: 7n * 10n ** 14n, sendCostWei: 3n * 10n ** 14n };
+    assert.equal(decide(base({ ...need, gasLeftWei: 10n ** 15n }), DEFAULT_SETTINGS).kind, 'rebalance', 'exactly the sum: allowed');
+    const short = decide(base({ ...need, gasLeftWei: 10n ** 15n - 1n }), DEFAULT_SETTINGS);
+    assert.equal(short.kind, 'hold', 'one wei below the sum: holds');
+    assert.match(short.reason, /Gas budget/);
+    assert.equal(decide(base({ ...need, gasLeftWei: 7n * 10n ** 14n }), DEFAULT_SETTINGS).kind, 'hold', 'equal to the reserve alone: holds');
     const low = { gasLeftWei: 10n ** 14n, gasReserveWei: 10n ** 15n };
     assert.equal(decide(base(low), DEFAULT_SETTINGS).kind, 'hold');
     const pos = { tickLower: 0, tickUpper: 1, amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n };

@@ -19,7 +19,8 @@ export function revertName(e: unknown): string {
   return (r as ContractFunctionRevertedError | null)?.data?.errorName ?? String((e as Error).message ?? e).split('\n')[0].slice(0, 120);
 }
 
-type Call = { address: Address; abi: Abi | readonly unknown[]; functionName: string; args?: readonly unknown[]; value?: bigint };
+type Call = { address: Address; abi: Abi | readonly unknown[]; functionName: string; args?: readonly unknown[]; value?: bigint;
+  gas?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }; // a bounded send: at most gas × maxFeePerGas
 
 export class Tx {
   log: TxRecord[] = [];

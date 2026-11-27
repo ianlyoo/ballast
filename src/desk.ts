@@ -16,10 +16,15 @@ export interface DeskConfig {
   startFair: number; // the exchange price when it was deposited: the "start" benchmark
 }
 
-/// Gas an exit takes at most (pull + one sale), with room: the desk keeps this much in reserve.
+/// Gas an exit takes at most (pull + one sale; testnet-2 used 365k + 172k), with room: kept in reserve.
 export const EXIT_GAS_UNITS = 1_200_000n;
+/// The gas limit every rebalance is sent with (testnet-2's largest used 803k), so its cost is bounded.
+export const REBALANCE_GAS_LIMIT = 1_200_000n;
 
-export interface Snapshot extends Pnl { state: DeskState; tokenId: bigint }
+/// The fee cap a tick prices its sends at; a send never pays more per gas than this.
+export interface FeeCap { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }
+
+export interface Snapshot extends Pnl { state: DeskState; tokenId: bigint; fees: FeeCap }
 
 // every tx the agent key sent: its decisions, and the refused orders it was made to try (they cost gas too)
 const DESK_KINDS = new Set(['hold', 'rebalance', 'exit', 'refused']);
@@ -56,12 +61,12 @@ export class Desk {
       stopLower: m.stopLower, stopUpper: m.stopUpper, minInterval: m.minInterval, twapWindow: m.twapWindow,
     };
     const agent = (await this.c.account('agent')).address;
-    const [slot0, twapTick, dec0, dec1, spacing, fee, bal0, bal1, block, gasLeftWei, gasPrice, earned0, earned1] = await Promise.all([
+    const [slot0, twapTick, dec0, dec1, spacing, fee, bal0, bal1, block, gasLeftWei, fees, earned0, earned1] = await Promise.all([
       this.read<any>(pool, poolAbi, 'slot0'), this.read<number>(v, this.vaultAbi, 'twapTick'),
       this.read<number>(token0, erc20Abi, 'decimals'), this.read<number>(token1, erc20Abi, 'decimals'),
       this.read<number>(pool, poolAbi, 'tickSpacing'), this.read<number>(pool, poolAbi, 'fee'),
       this.read<bigint>(token0, erc20Abi, 'balanceOf', [v]), this.read<bigint>(token1, erc20Abi, 'balanceOf', [v]),
-      this.c.pub.getBlock(), this.c.pub.getBalance({ address: agent }), this.c.pub.getGasPrice(),
+      this.c.pub.getBlock(), this.c.pub.getBalance({ address: agent }), this.c.pub.estimateFeesPerGas() as Promise<FeeCap>,
       this.read<bigint>(v, this.vaultAbi, 'feesEarned0'), this.read<bigint>(v, this.vaultAbi, 'feesEarned1'),
     ]);
     const sqrtP: bigint = slot0[0];
@@ -96,10 +101,10 @@ export class Desk {
       fair, sigma1m, spotTick: slot0[1], twapTick, poolPrice, hskIsToken0: this.cfg.hskIsToken0, dec0, dec1, spacing,
       feeBps: fee / 100, bal0, bal1, position, lossVsHoldPct: -vsHoldPct, mandate, stopped, paused,
       secondsSinceRebalance: Number(block.timestamp - last),
-      gasLeftWei, gasReserveWei: EXIT_GAS_UNITS * gasPrice, riskUsd,
+      gasLeftWei, gasReserveWei: EXIT_GAS_UNITS * fees.maxFeePerGas, sendCostWei: REBALANCE_GAS_LIMIT * fees.maxFeePerGas, riskUsd,
     };
     return {
-      state, tokenId, fair, priceAt, navUsd, principalUsd: navUsd - feesUsd, feesUsd, startUsd, holdUsd, gasUsd,
+      state, tokenId, fees, fair, priceAt, navUsd, principalUsd: navUsd - feesUsd, feesUsd, startUsd, holdUsd, gasUsd,
       vsStartUsd: navUsd - gasUsd - startUsd, vsHoldUsd, vsHoldPct,
     };
   }
@@ -111,10 +116,10 @@ export class Desk {
     let action = decide(snap.state, this.settings);
     const note = { at: q.at, fair: q.price, sources: q.sources, action: action.kind, reason: action.reason, facts: action.facts };
     const noteHash = keccak256(toBytes(JSON.stringify(note, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))));
-    const { txs, reason } = await this.execute(action, noteHash);
+    const { txs, reason } = await this.execute(action, noteHash, snap.fees);
     if (action.kind === 'exit' && txs.length === 0) action = { kind: 'hold', reason: reason ?? action.reason, facts: action.facts };
     const after = txs.length === 0 ? snap : await this.snapshot(q.price, this.feed.sigma1m(), q.at);
-    const { state: _s, tokenId: _t, ...nav } = after;
+    const { state: _s, tokenId: _t, fees: _f, ...nav } = after;
     const entry = this.ledger.add({
       kind: action.kind, reason: reason ?? action.reason, noteHash, txs, nav,
       facts: { ...action.facts, sources: q.sources },
@@ -122,8 +127,8 @@ export class Desk {
     return { action, entry };
   }
 
-  private async send(label: string, functionName: string, args: unknown[]) {
-    const r = await this.tx.send('agent', label, { address: this.cfg.vault, abi: this.vaultAbi, functionName, args });
+  private async send(label: string, functionName: string, args: unknown[], bound?: { gas: bigint } & FeeCap) {
+    const r = await this.tx.send('agent', label, { address: this.cfg.vault, abi: this.vaultAbi, functionName, args, ...bound });
     return { label: r.label, hash: r.hash, link: r.link, gasWei: r.gasWei.toString() };
   }
 
@@ -137,11 +142,9 @@ export class Desk {
     }
   }
 
-  private async execute(a: Action, noteHash: Hex): Promise<{ txs: Awaited<ReturnType<Desk['send']>>[]; reason?: string }> {
-    if (a.kind === 'hold') {
-      if (process.env.LOG_HOLDS === '1') return { txs: [await this.send('hold receipt', 'logDecision', [noteHash])] };
-      return { txs: [] };
-    }
+  /// A hold sends nothing: its reason and inputs are recorded in the desk's ledger only.
+  private async execute(a: Action, noteHash: Hex, fees: FeeCap): Promise<{ txs: Awaited<ReturnType<Desk['send']>>[]; reason?: string }> {
+    if (a.kind === 'hold') return { txs: [] };
     if (a.kind === 'exit') {
       // exit = two receipts: pull all liquidity (the vault stops), then sell the risk token within the TWAP bound
       const txs = a.pull ? [await this.send('pull liquidity (agent loss limit)', 'pullLiquidity', [noteHash])] : [];
@@ -159,6 +162,7 @@ export class Desk {
       noteHash,
     };
     const label = [a.close ? 'close' : null, a.swap ? 'inventory trade' : null, a.mint ? 'quote liquidity' : null].filter(Boolean).join(' + ');
-    return { txs: [await this.send(label, 'rebalance', [p])] };
+    // sent at the gas limit and fee cap the budget check priced, so it cannot eat into the exit reserve
+    return { txs: [await this.send(label, 'rebalance', [p], { gas: REBALANCE_GAS_LIMIT, ...fees })] };
   }
 }
