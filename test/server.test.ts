@@ -51,11 +51,13 @@ function harness(settingsFile = join(mkdtempSync(join(tmpdir(), 'ballast-set-'))
   const desk = new Desk(c, { vault: W.vault, hskIsToken0: true }, null as never,
     new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-srv-')), 'l.jsonl')), store.load() ?? { ...DEFAULT_SETTINGS }, tx, store);
   // the desk's mark, as far as a withdrawal preview reads it (the vault's holdings by token)
-  desk.snapshot = async () => ({ tokenId: v.tokenId, state: { bal0: v.bal[W.hsk], bal1: v.bal[W.usd], position: v.position } }) as any;
+  // (`afterSnapshot` lets a test change the vault between two reads)
+  let afterSnapshot: (() => void) | undefined;
+  desk.snapshot = async () => { const s = { tokenId: v.tokenId, state: { bal0: v.bal[W.hsk], bal1: v.bal[W.usd], position: v.position } }; afterSnapshot?.(); afterSnapshot = undefined; return s as any; };
   const parser = new SpyParser();
   let quote: FairQuote = replayQuote(0.08);
   const chat = new Chat(c, tx, desk, W, parser, async () => quote, () => now);
-  return { sends, desk, parser, chat, settingsFile, v, setQuote: (q: FairQuote) => { quote = q; }, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
+  return { sends, desk, parser, chat, settingsFile, v, afterSnapshot: (f: () => void) => { afterSnapshot = f; }, setQuote: (q: FairQuote) => { quote = q; }, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
 }
 
 type Res = { status: number; body: any; headers: Record<string, string | string[] | undefined> };
@@ -258,6 +260,23 @@ describe('desk server: owner-signing boundary', () => {
     Object.assign(h.v, { tokenId: 0n, position: null }); // the agent's exit closed it meanwhile
     h.v.bal[W.hsk] = 10n ** 18n;
     assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'action_changed');
+    assert.equal(h.sends.length, 0);
+  });
+
+  it('a withdraw is checked against the state its own call list came from, and names the position it closes', async () => {
+    const a = await login();
+    const pos = (id: bigint) => Object.assign(h.v, { tokenId: id, position: id ? { amount0: 10n ** 18n, amount1: 1n, fees0: 0n, fees1: 0n } : null });
+    // the position disappears right after the read the preview's calls were built from, and stays gone
+    pos(7n);
+    h.afterSnapshot(() => pos(0n));
+    const p1 = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body.pending;
+    assert.deepEqual(p1.calls.map((c: any) => [c.fn, c.position]), [['ownerClose', '7'], ['withdraw', undefined], ['withdraw', undefined]]);
+    assert.equal((await post('/api/confirm', trusted(a), { id: p1.id, digest: p1.digest })).body.error, 'action_changed');
+    // a different position by the confirmation: the previewed close was for #7, not #8
+    pos(7n);
+    const p2 = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body.pending;
+    pos(8n);
+    assert.equal((await post('/api/confirm', trusted(a), { id: p2.id, digest: p2.digest })).body.error, 'action_changed');
     assert.equal(h.sends.length, 0);
   });
 
