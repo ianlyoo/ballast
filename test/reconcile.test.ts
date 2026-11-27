@@ -197,7 +197,7 @@ describe('recovery spends no fee and picks no wallet on its own; a stuck send is
     const pub = o.offer ? { ...n.c.pub, sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: Hex }) => { n.calls.rebroadcast.push(serializedTransaction); return o.offer!(serializedTransaction); } } : n.c.pub;
     const asked: any[] = [];
     const account = { address: o.signer ?? FROM, signTransaction: async (r: any) => { asked.push(r); return serializeTransaction({ ...r, chainId: 133, type: 'eip1559' }, { r: `0x${'03'.repeat(32)}`, s: `0x${'04'.repeat(32)}`, yParity: 0 }); } };
-    const wallet = { account, chain: {}, prepareTransactionRequest: async (r: any) => r };
+    const wallet = { account, chain: {}, prepareTransactionRequest: async (r: any) => r, signTransaction: (r: any) => account.signTransaction(r) }; // (as a viem wallet: through its key)
     const tx = new Tx({ net: { chainId: 133 }, pub, wallet: async () => wallet } as unknown as Clients, true, j, 5);
     return { j, n, asked, tx };
   };
