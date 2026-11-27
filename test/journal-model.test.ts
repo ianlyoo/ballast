@@ -191,7 +191,7 @@ async function runSeed(seed: number, steps: number) {
           const s = tx as any;
           if (kind === 0) await tx.pay(role, `pay ${i}`, SINK, BigInt(i + 1));
           else if (kind === 1) await s.wait(role, `call ${i}`, await s.submit(role, `call ${i}`, { to: SINK, data: toHex(`call ${i}`), notAfter: chain.clock + (5 + r.int(30)) * 1_000 }));
-          else await s.wait(role, `refused ${i} → refused: BadRange`, await s.submit(role, `refused ${i} → refused: BadRange`, { to: SINK, data: `${REVERT}${i.toString(16).padStart(4, '0')}`, gas: 600_000n }, 'BadRange'), 'BadRange');
+          else await s.wait(role, `refused ${i} → refused: BadRange`, await s.submit(role, `refused ${i} → refused: BadRange`, { to: SINK, data: `${REVERT}${i.toString(16).padStart(4, '0')}`, gas: 600_000n }, { refusal: 'BadRange' }), 'BadRange');
         } else if (op === 3) { trace.push(`${i}: mine`); chain.mine(); }
         else if (op === 4) {
           // another transaction takes the nonce of one of ours still in flight: same call repriced, a cancel, or another call
@@ -260,12 +260,23 @@ function check(chain: ModelChain, j: TxJournal, trace: string[]) {
     const seen = chain.firstSeen.get(l.hash as Hex);
     assert.ok(seen === undefined || seen <= l.notAfter, `offered ${(seen! - l.notAfter) / 1000}s after its deadline: ${l.hash}${ctx()}`);
   }
-  // a repricing of a deliberate refusal keeps it; a cancellation or another call has none
+  // a deliberate refusal is journaled with it; a repricing keeps it; a cancellation or another call has none
+  // (expected from what the generator sent, not from the journal)
+  const expected = (label: string) => (/^refused \d+/.test(label) ? 'BadRange' : undefined);
+  for (const l of lines) if (l.status === 'signed' && !l.cancels) assert.equal(l.refusal, expected(l.label), `refusal of ${l.label}${ctx()}`);
+  // A receipt is what mined: our own send if we signed that hash (it keeps that send's label and refusal even
+  // when it also took the nonce of our cancellation of it); otherwise another transaction, a refusal only if it
+  // repriced one of ours. One mined transaction can settle several of ours, each by its own line.
   const byHash = new Map(latest.map((l) => [l.hash.toLowerCase(), l]));
-  for (const l of receipts) if (l.replaces) {
-    const orig = byHash.get(l.replaces.toLowerCase())!;
-    if (l.replacement === 'repriced') assert.equal(refusalOf(l), orig.refusal, `repriced refusal lost: ${l.hash}${ctx()}`);
-    else assert.equal(l.refusal, undefined, `a ${l.replacement} carries a refusal: ${l.hash}${ctx()}`);
+  for (const l of receipts) {
+    const own = lines.find((x) => x.status === 'signed' && x.hash.toLowerCase() === l.hash.toLowerCase());
+    const settles = lines.filter((x) => x.hash.toLowerCase() === l.hash.toLowerCase() && x.replaces);
+    const repriced = settles.find((x) => x.replacement === 'repriced');
+    const want = own ? (own.cancels ? undefined : expected(own.label)) : repriced && expected(byHash.get(repriced.replaces!.toLowerCase())!.label);
+    const what = `${l.hash} (${own ? 'ours' : 'another'}; settles ${settles.map((x) => x.replacement).join(', ') || 'nothing else'})${ctx()}`;
+    assert.equal(refusalOf(l), want, `refusal of ${what}`);
+    if (own) assert.deepEqual([l.label, l.replaces], [own.label, undefined], `our own receipt read as something else: ${what}`);
+    else if (repriced) assert.equal(l.replacement, 'repriced', `a repricing read as ${l.replacement}: ${what}`);
   }
 }
 
