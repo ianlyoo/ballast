@@ -1,0 +1,84 @@
+// The mainnet path, on a fork of HSK Chain mainnet (chain 177): the real deploy script puts a vault on the
+// real HSKSwap WHSK/USDT pool; the agent quotes liquidity there; the owner closes and withdraws everything.
+// Run against `FORK_URL=https://mainnet.hsk.xyz FORK_CHAIN=177 npx hardhat node --port 8546`:
+//   FORK_CHAIN=177 RPC_URL=http://127.0.0.1:8546 npx tsx --test test/mainnet-fork.test.ts
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { before, describe, it } from 'node:test';
+import { maxUint256, parseEther, type Address } from 'viem';
+import { erc20Abi, npmAbi, poolAbi, routerAbi, vaultArtifact } from '../src/abi.js';
+import { RulesAdvisor } from '../src/advisor.js';
+import { MAINNET_WHSK_USDT } from '../src/config.js';
+import { Desk } from '../src/desk.js';
+import { Ledger } from '../src/ledger.js';
+import { ReplayFeed } from '../src/market.js';
+import { DEFAULT_SETTINGS } from '../src/policy.js';
+import { Tx } from '../src/setup.js';
+import { addrOf, forkClients, reverts } from './helpers.js';
+
+process.env.FORK_CHAIN = '177';
+process.env.RPC_URL ??= 'http://127.0.0.1:8546';
+const c = await forkClients();
+const tx = new Tx(c, true);
+const V = vaultArtifact().abi;
+const { pool, usdt } = MAINNET_WHSK_USDT;
+const whsk = c.net.whsk;
+let vault: Address;
+
+const read = <T>(address: Address, abi: any, functionName: string, args: unknown[] = []) => c.pub.readContract({ address, abi, functionName, args }) as Promise<T>;
+const bal = (t: Address, who: Address) => read<bigint>(t, erc20Abi, 'balanceOf', [who]);
+
+describe('mainnet fork: Ballast on the real HSKSwap WHSK/USDT pool', () => {
+  before(async () => {
+    assert.equal(await c.pub.getChainId(), 177);
+    const out = execFileSync('npx', ['tsx', 'scripts/deploy-mainnet.ts'], { env: { ...process.env, BALLAST_NETWORK: 'fork' }, encoding: 'utf8' });
+    vault = out.match(/vault (0x[0-9a-fA-F]{40})/)![1] as Address;
+  });
+
+  it('the deploy script bound the vault to the real pool and set the agent', async () => {
+    assert.equal((await read<Address>(vault, V, 'pool')).toLowerCase(), pool.toLowerCase());
+    assert.equal((await read<Address>(vault, V, 'agent')).toLowerCase(), (await addrOf(c, 'agent')).toLowerCase());
+    assert.equal(await read<boolean>(vault, V, 'baseIsToken0'), false); // token0 WHSK, token1 USDT: exits go to USDT
+  });
+
+  it('owner funds it with WHSK and USDT bought on HSKSwap itself', async () => {
+    const owner = await addrOf(c, 'owner');
+    await tx.send('owner', 'wrap HSK', { address: whsk, abi: erc20Abi, functionName: 'deposit', value: parseEther('3000') });
+    await tx.send('owner', 'approve router', { address: whsk, abi: erc20Abi, functionName: 'approve', args: [c.net.router, maxUint256] });
+    await tx.send('owner', 'buy USDT', { address: c.net.router, abi: routerAbi, functionName: 'exactInputSingle', args: [{
+      tokenIn: whsk, tokenOut: usdt, fee: 3000, recipient: owner, amountIn: parseEther('1000'), amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] });
+    const u = await bal(usdt, owner);
+    assert.ok(u > 50_000_000n, `bought ${u}`);
+    await tx.send('owner', 'deposit WHSK', { address: whsk, abi: erc20Abi, functionName: 'transfer', args: [vault, parseEther('2000')] });
+    await tx.send('owner', 'deposit USDT', { address: usdt, abi: erc20Abi, functionName: 'transfer', args: [vault, u] });
+  });
+
+  it('the agent quotes liquidity around the price on the real pool (real NPM mint)', async () => {
+    const s0 = await read<readonly [bigint, number]>(pool, poolAbi, 'slot0');
+    const poolUsd = 1.0001 ** s0[1] * 1e12; // token0 WHSK (18), token1 USDT (6)
+    const start = { amount0: await bal(whsk, vault), amount1: await bal(usdt, vault) };
+    const desk = new Desk(c, { vault, hskIsToken0: true, start }, new ReplayFeed([{ price: poolUsd }], Array(30).fill(poolUsd)),
+      new Ledger('/tmp/ballast-mainnet-fork.jsonl'), new RulesAdvisor(), { ...DEFAULT_SETTINGS }, tx);
+    const { action } = await desk.tick();
+    assert.equal(action.kind, 'rebalance');
+    const id = await read<bigint>(vault, V, 'tokenId');
+    assert.ok(id > 0n);
+    const pos = await read<any>(c.net.positionManager, npmAbi, 'positions', [id]);
+    assert.ok(pos[5] <= s0[1] && s0[1] < pos[6], 'range straddles the price');
+    assert.ok(pos[7] > 0n);
+  });
+
+  it('nobody can stop it out while the price is inside the band', async () => {
+    await reverts(c.pub.simulateContract({ address: vault, abi: V, functionName: 'stopOut', account: await c.account('keeper') }), 'InsideStopBand');
+  });
+
+  it('owner closes and withdraws every token', async () => {
+    const owner = await addrOf(c, 'owner');
+    await tx.send('owner', 'close', { address: vault, abi: V, functionName: 'ownerClose' });
+    for (const t of [whsk, usdt]) {
+      const b = await bal(t, vault);
+      if (b > 0n) await tx.send('owner', 'withdraw', { address: vault, abi: V, functionName: 'withdraw', args: [t, owner, b] });
+      assert.equal(await bal(t, vault), 0n);
+    }
+  });
+});

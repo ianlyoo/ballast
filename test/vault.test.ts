@@ -12,7 +12,7 @@ import { ReplayFeed } from '../src/market.js';
 import { RulesAdvisor } from '../src/advisor.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
 import { DEMO_DEFAULTS, Tx, deployDemo, takerMoveTo, takerRoundTrip, type World } from '../src/setup.js';
-import { addrOf, forkClients, reverts, warp } from './helpers.js';
+import { addrOf, forkClients, revertTo, reverts, snapshot, warp } from './helpers.js';
 
 const c = await forkClients();
 const tx = new Tx(c, true);
@@ -123,6 +123,19 @@ describe('BallastVault on an HSK testnet fork', () => {
     await reverts(sim('agent', 'logDecision', [`0x${'11'.repeat(32)}`]), 'IsPaused');
     await (await c.wallet('owner')).writeContract({ address: w.vault, abi: V, functionName: 'setPaused', args: [false] } as any);
     await sim('agent', 'logDecision', [`0x${'11'.repeat(32)}`]);
+  });
+
+  it("agent's own stop (exitToBase): only the agent; closes, sells toward USDT, stops the vault", async () => {
+    const snap = await snapshot(c);
+    await reverts(sim('keeper', 'exitToBase', [`0x${'33'.repeat(32)}`]), 'NotAgent');
+    const h = await (await c.wallet('agent')).writeContract({ address: w.vault, abi: V, functionName: 'exitToBase', args: [`0x${'33'.repeat(32)}`] } as any);
+    const rc = await c.pub.waitForTransactionReceipt({ hash: h });
+    const ev = parseEventLogs({ abi: V, logs: rc.logs, eventName: 'StoppedOut' })[0] as any;
+    assert.equal(ev.args.byBand, false);
+    assert.equal(await read<bigint>(w.vault, V, 'tokenId'), 0n);
+    assert.equal(await read<boolean>(w.vault, V, 'stopped'), true);
+    await revertTo(c, snap);
+    assert.equal(await read<boolean>(w.vault, V, 'stopped'), false);
   });
 
   it('stop-out: refused inside the band; after a crash anyone (a keeper) can close and exit to USDT', async () => {

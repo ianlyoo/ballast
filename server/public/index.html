@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ballast — AI liquidity desk for HSKSwap</title>
+<style>
+  :root { --bg:#0f1216; --panel:#171b21; --line:#262c35; --ink:#e7ebf0; --dim:#8b95a3; --good:#3ecf8e; --bad:#ff6b6b; --acc:#5aa9ff; --warn:#f5b84a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:baseline; gap:14px; padding:14px 22px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; letter-spacing:.3px; }
+  header .tag { color:var(--dim); }
+  header .net { margin-left:auto; color:var(--dim); font-size:12px; }
+  header a { color:var(--acc); text-decoration:none; }
+  main { display:grid; grid-template-columns: 380px 1fr; gap:16px; padding:16px 22px; height:calc(100vh - 56px); }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  #chat { display:flex; flex-direction:column; min-height:0; }
+  #msgs { flex:1; overflow:auto; display:flex; flex-direction:column; gap:8px; padding-right:4px; }
+  .msg { padding:8px 10px; border-radius:8px; max-width:92%; white-space:pre-wrap; }
+  .me { align-self:flex-end; background:#22344d; }
+  .bot { align-self:flex-start; background:#1f242c; border:1px solid var(--line); }
+  .bot .by { display:block; color:var(--dim); font-size:11px; margin-top:4px; }
+  .confirm { display:flex; gap:8px; margin-top:8px; }
+  button { background:var(--acc); color:#06121f; border:0; border-radius:6px; padding:7px 12px; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--dim); border:1px solid var(--line); }
+  form { display:flex; gap:8px; margin-top:10px; }
+  input { flex:1; background:#0f1318; border:1px solid var(--line); color:var(--ink); border-radius:6px; padding:9px 10px; font-size:14px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .chip { font-size:12px; color:var(--dim); border:1px solid var(--line); border-radius:12px; padding:3px 9px; cursor:pointer; }
+  #right { display:grid; grid-template-rows:auto auto 1fr; gap:16px; min-height:0; }
+  .cards { display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; }
+  .card .k { color:var(--dim); font-size:12px; }
+  .card .v { font-size:22px; font-weight:650; margin-top:2px; }
+  .card .s { color:var(--dim); font-size:12px; }
+  .good { color:var(--good); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  #bar { position:relative; height:46px; margin:18px 6px 6px; }
+  #bar .track { position:absolute; top:18px; left:0; right:0; height:10px; background:#232a33; border-radius:5px; }
+  #bar .range { position:absolute; top:14px; height:18px; background:rgba(62,207,142,.25); border:1px solid var(--good); border-radius:4px; }
+  #bar .mark { position:absolute; top:6px; width:2px; height:34px; }
+  #bar .lbl { position:absolute; top:-12px; font-size:11px; transform:translateX(-50%); white-space:nowrap; }
+  .legend { display:flex; gap:16px; color:var(--dim); font-size:12px; margin-top:8px; }
+  #log { overflow:auto; min-height:0; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td { padding:7px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  td.t { color:var(--dim); white-space:nowrap; width:70px; }
+  td.kind { width:86px; font-weight:600; }
+  .k-rebalance { color:var(--acc); } .k-exit, .k-stopOut, .k-error { color:var(--bad); } .k-hold { color:var(--dim); } .k-owner { color:var(--warn); } .k-chat { color:#b69cff; } .k-market { color:#6c7684; }
+  td a { color:var(--acc); text-decoration:none; margin-right:8px; font-size:12px; }
+  .ai { color:var(--dim); font-size:12px; margin-top:3px; }
+  .status { padding:2px 8px; border-radius:10px; font-size:12px; border:1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ballast</h1><span class="tag">an AI liquidity desk for HSKSwap: it provides liquidity, not just trades against it</span>
+  <span class="net" id="net"></span>
+</header>
+<main>
+  <section class="panel" id="chat">
+    <div id="msgs"></div>
+    <div class="chips" id="chips"></div>
+    <form id="f"><input id="q" autocomplete="off" placeholder="Ask, or tell the desk what to do…"><button>Send</button></form>
+  </section>
+  <section id="right">
+    <div class="cards">
+      <div class="panel card"><div class="k">Vault value</div><div class="v" id="nav">–</div><div class="s" id="hold">–</div></div>
+      <div class="panel card"><div class="k">vs. just holding</div><div class="v" id="vs">–</div><div class="s">same starting tokens, valued at the exchange price</div></div>
+      <div class="panel card"><div class="k">Fees earned</div><div class="v" id="fees">–</div><div class="s">from takers trading through the vault's range</div></div>
+      <div class="panel card"><div class="k">Desk</div><div class="v" id="desk">–</div><div class="s" id="sets">–</div></div>
+    </div>
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between"><b>Range vs. price</b><span class="s" id="prices" style="color:var(--dim)"></span></div>
+      <div id="bar"><div class="track"></div></div>
+      <div class="legend"><span><span class="good">■</span> liquidity range</span><span><span style="color:var(--acc)">|</span> exchange price</span><span><span class="warn">|</span> HSKSwap pool price</span><span><span class="bad">|</span> on-chain stop band</span></div>
+    </div>
+    <div class="panel" id="log"><table><tbody id="rows"></tbody></table></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === 'class') e.className = v; else if (k === 'style') e.style.cssText = v; else e.setAttribute(k, v); } for (const k of kids) e.append(k); return e; };
+const usd = (x) => '$' + Number(x).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = (x) => (x >= 0 ? '+' : '') + x.toFixed(2) + '%';
+
+function say(text, who, extra) {
+  const m = el('div', { class: 'msg ' + who }, text);
+  if (extra) m.append(extra);
+  $('msgs').append(m); $('msgs').scrollTop = 1e9; return m;
+}
+
+async function post(url, data) {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+  return r.json();
+}
+
+async function ask(text) {
+  say(text, 'me');
+  const r = await post('/api/chat', { text });
+  if (r.error) return say('Error: ' + r.error, 'bot');
+  const by = el('span', { class: 'by' }, 'understood by ' + (r.parsedBy || '?'));
+  const m = say(r.reply, 'bot', by);
+  if (r.pending) {
+    const yes = el('button', {}, 'Confirm and sign'), no = el('button', { class: 'ghost' }, 'Cancel');
+    const row = el('div', { class: 'confirm' }, yes, no); m.append(row);
+    yes.onclick = async () => { row.remove(); const c = await post('/api/confirm', { id: r.pending.id });
+      if (c.error) return say('Error: ' + c.error, 'bot');
+      const links = el('div'); for (const t of c.txs) links.append(el('div', {}, el('a', { href: t.link, target: '_blank' }, t.label + ' ↗')));
+      say('Signed by the owner on chain.', 'bot', links); refresh(); };
+    no.onclick = async () => { row.remove(); await post('/api/cancel', {}); say('Cancelled. Nothing was sent.', 'bot'); };
+  }
+  refresh();
+}
+
+$('f').onsubmit = (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) { $('q').value = ''; ask(q); } };
+for (const t of ['How am I doing against holding?', 'Why did you do that?', 'Be more conservative', 'Use 40% of the funds', 'Set my stop 8% below and 25% above', 'Pause']) {
+  const c = el('span', { class: 'chip' }, t); c.onclick = () => ask(t); $('chips').append(c);
+}
+
+function bar(s) {
+  const b = $('bar'); b.querySelectorAll('.range,.mark,.lbl').forEach((n) => n.remove());
+  const lo = s.stopBand.lo * 0.97, hi = s.stopBand.hi * 1.01, x = (p) => Math.max(0, Math.min(100, ((p - lo) / (hi - lo)) * 100));
+  if (s.position) b.append(el('div', { class: 'range', style: `left:${x(s.position.lo)}%;width:${x(s.position.hi) - x(s.position.lo)}%` }));
+  const mark = (p, color, label, top) => { b.append(el('div', { class: 'mark', style: `left:${x(p)}%;background:${color}` }));
+    if (label) b.append(el('div', { class: 'lbl', style: `left:${x(p)}%;color:${color};top:${top}px` }, label)); };
+  mark(s.stopBand.lo, 'var(--bad)', 'stop ' + s.stopBand.lo.toFixed(4), 40); mark(s.stopBand.hi, 'var(--bad)', 'stop ' + s.stopBand.hi.toFixed(4), 40);
+  mark(s.poolPrice, 'var(--warn)', '', 0); mark(s.fair, 'var(--acc)', s.fair.toFixed(5), -12);
+}
+
+async function refresh() {
+  let s; try { s = await (await fetch('/api/state')).json(); } catch { return; }
+  if (s.error) return;
+  $('net').replaceChildren('HSK Chain ' + s.network + ' (' + s.chainId + ') · ', el('a', { href: s.links.vault, target: '_blank' }, 'vault ↗'), ' · ', el('a', { href: s.links.pool, target: '_blank' }, 'HSKSwap pool ↗'), ' · AI: ' + s.advisor);
+  $('nav').textContent = usd(s.navUsd); $('hold').textContent = 'holding would be ' + usd(s.holdUsd);
+  $('vs').textContent = pct(s.vsHoldPct); $('vs').className = 'v ' + (s.vsHoldPct >= 0 ? 'good' : 'bad');
+  $('fees').textContent = usd(s.feesUsd);
+  $('desk').textContent = s.stopped ? 'STOPPED' : s.paused ? 'PAUSED' : s.position ? (s.position.inRange ? 'In range' : 'Out of range') : 'Idle';
+  $('desk').className = 'v ' + (s.stopped ? 'bad' : s.paused ? 'warn' : s.position && s.position.inRange ? 'good' : 'warn');
+  $('sets').textContent = `size ${s.settings.sizePct}% · every ${s.settings.intervalSec}s · risk ${s.settings.risk} · loss limit ${s.settings.lossLimitPct}%`;
+  $('prices').textContent = `exchange ${s.fair.toFixed(5)} · pool ${s.poolPrice.toFixed(5)} USDT/HSK`;
+  bar(s);
+  const rows = $('rows'); rows.replaceChildren();
+  for (const e of s.log) {
+    const what = el('td', {}, e.reason);
+    if (e.advisor && e.advisor.model && e.advisor.model !== 'none') what.append(el('div', { class: 'ai' }, `AI review (${e.advisor.model}): ${e.advisor.verdict} — ${e.advisor.reason}`));
+    if (e.nav) what.append(el('div', { class: 'ai' }, `value ${usd(e.nav.navUsd)} · vs hold ${pct(e.nav.vsHoldPct)} · fees ${usd(e.nav.feesUsd)}`));
+    const links = el('div'); for (const t of e.txs || []) if (t.link.startsWith('http')) links.append(el('a', { href: t.link, target: '_blank' }, t.label + ' ↗'));
+    what.append(links);
+    rows.append(el('tr', {}, el('td', { class: 't' }, new Date(e.t).toLocaleTimeString()), el('td', { class: 'kind k-' + e.kind }, e.kind), what));
+  }
+}
+say('Hi — I run your liquidity on HSKSwap. I quote a range around the exchange price, trade the pool back when it lags, and the vault stops me out if the price breaks your band. Ask me anything, or change size, frequency, risk or the stop.', 'bot');
+refresh(); setInterval(refresh, 5000);
+</script>
+</body>
+</html>

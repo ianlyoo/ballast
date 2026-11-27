@@ -11,7 +11,7 @@ export async function forkClients(): Promise<Clients> {
   for (const r of ROLES) process.env[`${r.toUpperCase()}_KEY`] = keccak256(toBytes(`ballast-fork-test:${r}`));
   process.env.BALLAST_NETWORK = 'fork';
   const c = clients(networkFromEnv());
-  for (const r of ROLES) await c.pub.request({ method: 'hardhat_setBalance' as any, params: [(await c.account(r)).address, '0x56BC75E2D63100000'] as any });
+  for (const r of ROLES) await c.pub.request({ method: 'hardhat_setBalance' as any, params: [(await c.account(r)).address, '0x21E19E0C9BAB2400000'] as any });
   return c;
 }
 

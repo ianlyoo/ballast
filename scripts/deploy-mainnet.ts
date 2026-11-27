@@ -1,0 +1,49 @@
+// Deploys a BallastVault on the real HSKSwap WHSK/USDT pool (HSK Chain mainnet, chain 177).
+// Mainnet needs real gas, so this waits for the owner's go-ahead. Tested end to end on a mainnet fork:
+//   npx hardhat node --port 8546   (with FORK_URL=https://mainnet.hsk.xyz FORK_CHAIN=177)
+//   BALLAST_NETWORK=fork FORK_CHAIN=177 RPC_URL=http://127.0.0.1:8546 npx tsx --test test/mainnet-fork.test.ts
+// DRY_RUN=1 prints the gas and HSK the deployment needs at today's gas price, and sends nothing.
+//   BALLAST_NETWORK=mainnet DRY_RUN=1 OWNER_ADDRESS=0x... npx tsx scripts/deploy-mainnet.ts
+import { formatEther, formatGwei, parseUnits, encodeDeployData, type Address } from 'viem';
+import { poolAbi, vaultArtifact } from '../src/abi.js';
+import { MAINNET_WHSK_USDT, networkFromEnv, addressLink } from '../src/config.js';
+import { LiveFeed } from '../src/market.js';
+import { Tx, mandateFor } from '../src/setup.js';
+import { clients } from '../src/wallet.js';
+
+const net = networkFromEnv();
+if (net.chainId !== 177) throw new Error(`this script is for chain 177 (mainnet or a mainnet fork), got ${net.chainId}`);
+const c = clients(net);
+const pool = MAINNET_WHSK_USDT.pool;
+const [t0, t1, spacing] = await Promise.all([
+  c.pub.readContract({ address: pool, abi: poolAbi, functionName: 'token0' }),
+  c.pub.readContract({ address: pool, abi: poolAbi, functionName: 'token1' }),
+  c.pub.readContract({ address: pool, abi: poolAbi, functionName: 'tickSpacing' }),
+]) as [Address, Address, number];
+const hskIsToken0 = t0.toLowerCase() === net.whsk.toLowerCase();
+if (!hskIsToken0 && t1.toLowerCase() !== net.whsk.toLowerCase()) throw new Error('pool is not WHSK/USDT');
+const w = { hskIsToken0, dec0: hskIsToken0 ? 18 : 6, dec1: hskIsToken0 ? 6 : 18, spacing };
+const feed = new LiveFeed();
+const fair = (await feed.next()).price;
+const mandate = mandateFor(w, fair, {
+  stopDownPct: Number(process.env.STOP_DOWN_PCT ?? 15), stopUpPct: Number(process.env.STOP_UP_PCT ?? 30),
+  maxHsk: parseUnits(process.env.MAX_HSK ?? '2000', 18), maxUsd: parseUnits(process.env.MAX_USDT ?? '160', 6),
+  maxSwapHsk: parseUnits(process.env.MAX_SWAP_HSK ?? '1000', 18), maxSwapUsd: parseUnits(process.env.MAX_SWAP_USDT ?? '80', 6),
+  minInterval: 300, twapWindow: 300, maxSpotTwapGap: 150, maxSwapMove: 300, maxWidthTicks: 4000,
+});
+const owner = (process.env.OWNER_ADDRESS as Address | undefined) ?? (await c.account('owner')).address;
+const agent = (process.env.AGENT_ADDRESS as Address | undefined) ?? (await c.account('agent')).address;
+const art = vaultArtifact();
+const args = [pool, net.positionManager, net.router, !hskIsToken0, agent, mandate] as const;
+console.log(`HSKSwap WHSK/USDT ${pool} · fair ${fair} USDT/HSK (exchanges) · stop band ticks ${mandate.stopLower}..${mandate.stopUpper}`);
+
+if (process.env.DRY_RUN === '1') {
+  const gas = await c.pub.estimateGas({ account: owner, data: encodeDeployData({ abi: art.abi, bytecode: art.bytecode, args: args as any }) });
+  const price = await c.pub.getGasPrice();
+  console.log(`deploy gas ${gas} at ${formatGwei(price)} gwei = ${formatEther(gas * price)} HSK (owner ${owner}; nothing sent)`);
+  process.exit(0);
+}
+const tx = new Tx(c);
+const { address } = await tx.deploy('owner', 'deploy BallastVault on HSKSwap WHSK/USDT', art, [...args]);
+console.log(`vault ${address} ${addressLink(net, address)} · gas used ${tx.gas}`);
+process.exit(0);
