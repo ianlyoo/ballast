@@ -160,6 +160,11 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
       capitalUsd: snap.capitalUsd, holdUsd: snap.holdUsd, vsHoldUsd: snap.vsHoldUsd, vsCapitalUsd: snap.vsCapitalUsd };
   });
 
+  it('no allowance outlives the call that used it (mint, swaps, the exit sale)', async () => {
+    for (const t of [w.token0, w.token1]) for (const spender of [c.net.positionManager, c.net.router])
+      assert.equal(await read<bigint>(t, erc20Abi, 'allowance', [w.vault, spender]), 0n);
+  });
+
   it('the owner withdraws exactly the reconciled balances', async () => {
     const owner = (await c.account('owner')).address;
     for (const t of [w.token0, w.token1]) {

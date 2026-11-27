@@ -143,10 +143,6 @@ contract BallastVault is ReentrancyGuard {
         owner = msg.sender;
         agent = agent_;
         _setMandate(mandate_);
-        IERC20(token0).forceApprove(address(positionManager_), type(uint256).max);
-        IERC20(token1).forceApprove(address(positionManager_), type(uint256).max);
-        IERC20(token0).forceApprove(address(router_), type(uint256).max);
-        IERC20(token1).forceApprove(address(router_), type(uint256).max);
         emit AgentSet(agent_);
     }
 
@@ -299,6 +295,11 @@ contract BallastVault is ReentrancyGuard {
         // the swap in the same move changes balances, so never ask for more than the vault holds now
         uint256 bal0 = IERC20(token0).balanceOf(address(this));
         uint256 bal1 = IERC20(token1).balanceOf(address(this));
+        uint256 want0 = p.amount0Desired < bal0 ? p.amount0Desired : bal0;
+        uint256 want1 = p.amount1Desired < bal1 ? p.amount1Desired : bal1;
+        // approvals exist only for the length of the call that uses them, for exactly its amounts
+        IERC20(token0).forceApprove(address(positionManager), want0);
+        IERC20(token1).forceApprove(address(positionManager), want1);
         (uint256 id, uint128 liquidity, uint256 a0, uint256 a1) = positionManager.mint(
             IHSKSwapPositionManager.MintParams({
                 token0: token0,
@@ -306,14 +307,16 @@ contract BallastVault is ReentrancyGuard {
                 fee: fee,
                 tickLower: p.tickLower,
                 tickUpper: p.tickUpper,
-                amount0Desired: p.amount0Desired < bal0 ? p.amount0Desired : bal0,
-                amount1Desired: p.amount1Desired < bal1 ? p.amount1Desired : bal1,
+                amount0Desired: want0,
+                amount1Desired: want1,
                 amount0Min: p.amount0Min,
                 amount1Min: p.amount1Min,
                 recipient: address(this),
                 deadline: block.timestamp
             })
         );
+        IERC20(token0).forceApprove(address(positionManager), 0);
+        IERC20(token1).forceApprove(address(positionManager), 0);
         tokenId = id;
         emit PositionOpened(id, p.tickLower, p.tickUpper, liquidity, a0, a1);
     }
@@ -363,6 +366,7 @@ contract BallastVault is ReentrancyGuard {
         uint160 limit = TickMath.getSqrtPriceAtTick(_clampTick(limitTick));
         IERC20 tokenIn = IERC20(zeroForOne ? token0 : token1);
         uint256 before = tokenIn.balanceOf(address(this));
+        tokenIn.forceApprove(address(router), amountIn);
         uint256 out = router.exactInputSingle(
             IHSKSwapRouter.ExactInputSingleParams({
                 tokenIn: zeroForOne ? token0 : token1,
@@ -374,6 +378,7 @@ contract BallastVault is ReentrancyGuard {
                 sqrtPriceLimitX96: limit
             })
         );
+        tokenIn.forceApprove(address(router), 0); // a sale stopped early by its price limit leaves no allowance behind
         spent = before - tokenIn.balanceOf(address(this));
         emit Swapped(zeroForOne, spent, out, limitTick);
     }
