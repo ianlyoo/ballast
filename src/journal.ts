@@ -14,6 +14,7 @@ export interface JournalLine {
   status: TxStatus;
   gasUsed?: string; gasWei?: string; // gasUsed × effectiveGasPrice, from the receipt
   block?: string;
+  contract?: string; // a mined deployment: the address it created
   refusal?: string; // the decoded refusal a deliberately refused order was expected to hit
   raw?: string; sentBlock?: string; // signed: the bytes that were broadcast, and the block they were signed at
   by?: string; replacement?: 'repriced' | 'cancelled' | 'replaced'; // replaced: what mined at its nonce instead

@@ -9,6 +9,7 @@ import { formatEther, formatGwei, parseUnits, encodeDeployData, type Address } f
 import { poolAbi, vaultArtifact } from '../src/abi.js';
 import { MAINNET_WHSK_USDT, networkFromEnv, addressLink } from '../src/config.js';
 import { LiveFeed } from '../src/market.js';
+import { TxJournal } from '../src/journal.js';
 import { Tx, mandateFor } from '../src/setup.js';
 import { clients } from '../src/wallet.js';
 
@@ -46,7 +47,10 @@ if (process.env.DRY_RUN === '1') {
     at: new Date().toISOString(), block: Number(await c.pub.getBlockNumber()), gas: gas.toString(), gasPriceWei: price.toString(), hsk: formatEther(gas * price) }, null, 1) + '\n');
   process.exit(0);
 }
-const tx = new Tx(c);
+// one journal per chain and signing key, kept across runs: a run that exits after broadcasting leaves the
+// record the next run recovers the vault from (Tx.deploy), instead of deploying and paying a second time
+const signer = (await c.account('owner')).address;
+const tx = new Tx(c, false, new TxJournal(`runs/deploy-journal-${net.name}-${net.chainId}-${signer.toLowerCase()}.jsonl`));
 const { address } = await tx.deploy('owner', 'deploy BallastVault on HSKSwap WHSK/USDT', art, [...args]);
 console.log(`vault ${address} ${addressLink(net, address)} · gas used ${tx.gas}`);
 process.exit(0);

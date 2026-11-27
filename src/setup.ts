@@ -79,11 +79,22 @@ export class Tx {
     const hash = await this.submit(role, full, { to: req.address, data: encodeFunctionData({ abi: req.abi as Abi, functionName: req.functionName, args: req.args ?? [] }), gas: 600_000n }, f.name);
     return this.wait(role, full, hash, f.name);
   }
+  /// A deployment is made once per journal and label: one this journal already holds (an earlier run that exited
+  /// after broadcasting, settled here first) is returned instead of being deployed again.
   async deploy(role: Role, label: string, art: { abi: Abi; bytecode: Hex }, args: unknown[]): Promise<{ address: Address; rec: TxRecord }> {
-    const hash = await this.submit(role, label, { data: encodeDeployData({ abi: art.abi, bytecode: art.bytecode, args }) });
-    const rec = await this.wait(role, label, hash);
-    const rc = await this.c.pub.getTransactionReceipt({ hash: rec.hash });
-    return { address: rc.contractAddress!, rec };
+    await this.reconcile();
+    const earlier = this.deployed(role, label);
+    if (earlier) return earlier;
+    await this.wait(role, label, await this.submit(role, label, { data: encodeDeployData({ abi: art.abi, bytecode: art.bytecode, args }) }));
+    return this.deployed(role, label)!;
+  }
+  private deployed(role: Role, label: string): { address: Address; rec: TxRecord } | null {
+    const j = this.journal.latest().filter((l) => l.chainId === this.c.net.chainId);
+    const ours = j.find((l) => l.role === role && l.label === label && (l.status === 'success' || l.replacement === 'repriced'));
+    const mined = ours?.status === 'success' ? ours : j.find((l) => l.hash === ours?.by);
+    if (!mined?.contract) return null;
+    const rec = { label, hash: mined.hash as Hex, link: txLink(this.c.net, mined.hash as Hex), gasUsed: BigInt(mined.gasUsed ?? 0), gasWei: BigInt(mined.gasWei ?? 0), role };
+    return { address: mined.contract as Address, rec };
   }
   async pay(role: Role, label: string, to: Address, value: bigint): Promise<TxRecord> {
     return this.wait(role, label, await this.submit(role, label, { to, value }));
@@ -91,7 +102,8 @@ export class Tx {
 
   private settle(line: Pick<JournalLine, 'hash' | 'role' | 'label'>, rc: TransactionReceipt, extra: Partial<JournalLine> = {}): JournalLine {
     return this.journal.add({ chainId: this.c.net.chainId, hash: line.hash, role: line.role, label: line.label, status: rc.status === 'success' ? 'success' : 'reverted',
-      gasUsed: rc.gasUsed.toString(), gasWei: (rc.gasUsed * rc.effectiveGasPrice).toString(), block: rc.blockNumber.toString(), ...extra });
+      gasUsed: rc.gasUsed.toString(), gasWei: (rc.gasUsed * rc.effectiveGasPrice).toString(), block: rc.blockNumber.toString(),
+      ...(rc.contractAddress ? { contract: rc.contractAddress } : {}), ...extra });
   }
 
   /// Our transaction lost its nonce to `mined`: one journal line, the mined one's receipt and gas pointing back at

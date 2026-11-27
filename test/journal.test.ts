@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { before, describe, it } from 'node:test';
 import type { Hex } from 'viem';
-import { vaultArtifact } from '../src/abi.js';
+import { tokenArtifact, vaultArtifact } from '../src/abi.js';
 import { Desk } from '../src/desk.js';
 import { classify } from '../src/errors.js';
 import { TxJournal } from '../src/journal.js';
@@ -146,6 +146,22 @@ describe('transaction journal: lost answers, one gate, replacements', () => {
       else assert.equal(out.r.hash.toLowerCase(), other.toLowerCase());
     });
   }
+
+  it('a deployment whose process exited after broadcasting is recovered from the journal on the next run, not deployed again', async () => {
+    const f = file();
+    const owner = (await c.account('owner')).address;
+    const art = tokenArtifact(), args = ['Probe', 'PRB', 18];
+    await automine(false);
+    await assert.rejects(new Tx(c, true, new TxJournal(f), 2_000).deploy('owner', 'deploy a vault', art, args), (e) => classify(e).code === 'rpc:receipt_timeout');
+    await mine(); await automine(true);
+    const nonce = await c.pub.getTransactionCount({ address: owner });
+    const again = await new Tx(c, true, new TxJournal(f)).deploy('owner', 'deploy a vault', art, args); // the next run
+    assert.equal(await c.pub.getTransactionCount({ address: owner }), nonce, 'nothing new was sent');
+    const [first] = new TxJournal(f).lines();
+    const rc = await c.pub.getTransactionReceipt({ hash: first.hash as Hex });
+    assert.equal(again.address, rc.contractAddress);
+    assert.ok((await c.pub.getCode({ address: again.address }))?.length! > 2);
+  });
 
   it('after a restart, a transaction whose nonce was used by another is settled as that one (found on chain), not left blank', async () => {
     const f = file();
