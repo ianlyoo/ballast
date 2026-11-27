@@ -1,8 +1,8 @@
 {
- "at": "2026-11-27T09:14:00.164Z",
- "block": 30711852,
- "gas": "3524851",
+ "at": "2026-11-27T10:10:37.820Z",
+ "block": 30713551,
+ "gas": "3535531",
  "gasPriceWei": "500001000000",
- "hsk": "1.762429024851",
- "creationCodeHash": "0xc4c44fbded8cfd447cbb18016e8e56974e49c399f6e6ade7503bd58368c7bf11"
+ "hsk": "1.767769035531",
+ "creationCodeHash": "0x4e60218711d03a8981fda0447aac9e17936edc652b71db22e9a48a4e9dd173de"
 }
