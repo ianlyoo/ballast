@@ -132,6 +132,22 @@ describe('a price-dependent send is not signed after its price expires', () => {
   });
 });
 
+describe('a deadline-bearing send reaches a node before its deadline or not at all', () => {
+  it('a slow block-number read before signing: the deadline is checked after it, so nothing is signed or broadcast', async () => {
+    const j = new TxJournal(), n = node({ head: 12n, receipts: {}, countAt: () => 5 });
+    let clock = 1_000_000, signed = 0, broadcast = 0;
+    const start = clock;
+    const pub = { ...n.c.pub, getBlockNumber: async () => { clock += 31_000; return 12n; }, sendRawTransaction: async () => { broadcast++; return OURS; } };
+    const c = { net: { chainId: 133 }, pub, wallet: async () => ({ account: { address: FROM }, chain: {}, prepareTransactionRequest: async (r: any) => r, signTransaction: async () => { signed++; return RAW; } }) };
+    const realNow = Date.now; Date.now = () => clock;
+    try {
+      await assert.rejects(new Tx(c as any, true, j).send('agent', 'rebalance', { address: FROM, abi: [{ type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'nonpayable' }], functionName: 'f', notAfter: start + 30_000 }),
+        (e: any) => e.code === 'quote:expired');
+    } finally { Date.now = realNow; }
+    assert.deepEqual([signed, broadcast, j.lines().length], [0, 0, 0]);
+  });
+});
+
 describe('journal: what counts as a receipt', () => {
   it('only mined lines are receipts; a deliberate refusal is a reverted receipt that names its refusal', () => {
     const j = new TxJournal(), base = { chainId: 133, role: 'agent' };

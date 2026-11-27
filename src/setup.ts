@@ -50,12 +50,13 @@ export class Tx {
     if ((await this.reconcile()).some((l) => l.from?.toLowerCase() === from.toLowerCase())) throw new CodedError('tx:unsettled');
     const nonce = await this.c.pub.getTransactionCount({ address: from, blockTag: 'pending' });
     const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, ...call, nonce } as any);
-    // the reads above can be slow: the deadline is checked after them, before anything is signed or committed
+    const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
+    // every read above can be slow: the deadline is checked after the last of them; from here to the first
+    // broadcast there is only local work (signing, one journal line)
     if (notAfter !== undefined && Date.now() > notAfter) throw new CodedError('quote:expired');
     const raw = await w.signTransaction(req as any);
     const hash = keccak256(raw);
-    const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
-    const base = { chainId: this.c.net.chainId, hash, role, label, nonce, from, ...(refusal ? { refusal } : {}) };
+    const base = { chainId: this.c.net.chainId, hash, role, label, nonce, from, ...(refusal ? { refusal } : {}), ...(notAfter !== undefined ? { notAfter } : {}) };
     this.journal.add({ ...base, status: 'signed', raw, sentBlock });
     await this.broadcast(raw);
     this.journal.add({ ...base, status: 'submitted' });

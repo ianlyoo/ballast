@@ -17,6 +17,7 @@ export interface JournalLine {
   contract?: string; // a mined deployment: the address it created
   refusal?: string; // the decoded refusal a deliberately refused order was expected to hit
   raw?: string; sentBlock?: string; // signed: the bytes that were broadcast, and the block they were signed at
+  notAfter?: number; // signed: ms epoch after which a price-dependent send may not first reach a node
   by?: string; replacement?: 'repriced' | 'cancelled' | 'replaced'; // replaced: what mined at its nonce instead
   replaces?: string; // a mined transaction that took another's nonce points back at it (with `replacement`)
 }
