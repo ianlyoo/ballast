@@ -133,9 +133,10 @@ export class Tx {
     return null;
   }
 
-  /// Settle every journaled transaction not yet settled on this chain: by its own receipt; by whatever mined at
-  /// its nonce instead (found in the blocks after it was signed); or as dropped when the node holds neither it
-  /// nor anything at its nonce. Returns those still unsettled; nothing is signed for their keys while any is.
+  /// Settle every journaled transaction not yet settled on this chain: by its own receipt, or by whatever mined
+  /// at its nonce instead. Nothing else settles one: while its nonce is unused, a node that does not know it
+  /// proves nothing (another node may still mine it), so its signed bytes are broadcast again and it stays
+  /// open. Returns those still unsettled; nothing is signed for their keys while any is.
   async reconcile(): Promise<JournalLine[]> {
     const open: JournalLine[] = [];
     for (const l of this.journal.pending(this.c.net.chainId)) {
@@ -155,8 +156,10 @@ export class Tx {
         if (e instanceof TransactionNotFoundError) return false;
         throw e;
       });
-      if (known) { open.push(l); continue; } // still waiting in the mempool
-      this.journal.add({ chainId: l.chainId, hash: l.hash, role: l.role, label: l.label, status: 'dropped' }); // nothing happened at its nonce
+      // unknown here and its nonce unused: offer the same signed bytes again (an error, e.g. "already known" or
+      // a nonce that just got used, settles nothing either way; the next pass looks again)
+      if (!known && l.raw) await this.broadcast(l.raw as Hex).catch(() => undefined);
+      open.push(l);
     }
     return open;
   }

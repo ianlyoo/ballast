@@ -1,0 +1,56 @@
+// Recovering sent transactions against a scripted node (no chain, no keys): what Tx.reconcile concludes from
+// what one RPC node says, pass after pass. The same code runs against the forks in journal.test.ts.
+//   npx tsx --test test/reconcile.test.ts
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
+import { TxJournal } from '../src/journal.js';
+import { Tx } from '../src/setup.js';
+import type { Clients } from '../src/wallet.js';
+
+const FROM = '0x00000000000000000000000000000000000000f1';
+const OURS = `0x${'11'.repeat(32)}` as Hex, THEIRS = `0x${'22'.repeat(32)}` as Hex, RAW = '0x02aa' as Hex;
+
+/// A node whose answers the test scripts: receipts by hash, the account's mined nonce count by block, the
+/// transactions in each block, and what it says about a hash it may not know.
+function node(s: { head: bigint; receipts: Record<string, { gas: bigint; block: bigint } | undefined>; countAt: (b: bigint) => number;
+  blocks?: Record<string, { hash: Hex; nonce: number }[]>; knows?: boolean }) {
+  const calls = { blocks: 0, counts: 0, rebroadcast: [] as Hex[] };
+  const pub = {
+    getBlockNumber: async () => s.head,
+    getTransactionReceipt: async ({ hash }: { hash: Hex }) => {
+      const r = s.receipts[hash];
+      if (!r) throw new TransactionReceiptNotFoundError({ hash });
+      return { transactionHash: hash, status: 'success', gasUsed: r.gas, effectiveGasPrice: 1n, blockNumber: r.block };
+    },
+    getTransactionCount: async ({ blockNumber }: { blockNumber?: bigint }) => { calls.counts++; return s.countAt(blockNumber ?? s.head); },
+    getTransaction: async ({ hash }: { hash: Hex }) => { if (!s.knows) throw new TransactionNotFoundError({ hash }); return {}; },
+    getBlock: async ({ blockNumber }: { blockNumber: bigint }) => {
+      calls.blocks++;
+      return { transactions: (s.blocks?.[blockNumber.toString()] ?? []).map((t) => ({ ...t, from: FROM, to: FROM, input: '0x', value: 0n })) };
+    },
+    sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: Hex }) => { calls.rebroadcast.push(serializedTransaction); return OURS; },
+  };
+  return { c: { net: { chainId: 133 }, pub } as unknown as Clients, calls };
+}
+const journalWith = (nonce = 5, sentBlock = 10n) => {
+  const j = new TxJournal();
+  j.add({ chainId: 133, hash: OURS, role: 'agent', label: 'pull', nonce, from: FROM, status: 'signed', raw: RAW, sentBlock: sentBlock.toString() });
+  return j;
+};
+
+describe('reconcile: a node that does not know a transaction proves nothing', () => {
+  it('a sent transaction the node has never heard of stays open (its bytes offered again), and its later receipt is counted', async () => {
+    const j = journalWith();
+    const s = { head: 12n, receipts: {} as Record<string, { gas: bigint; block: bigint } | undefined>, countAt: () => 5, knows: false };
+    const n = node(s);
+    const tx = new Tx(n.c, true, j);
+    assert.equal((await tx.reconcile()).length, 1, 'still unsettled: the key stays held');
+    assert.deepEqual(n.calls.rebroadcast, [RAW], 'the same signed bytes were broadcast again');
+    s.receipts[OURS] = { gas: 20n, block: 13n }; s.head = 13n; // it mined after all
+    assert.deepEqual(await tx.reconcile(), []);
+    const l = j.latest()[0];
+    assert.equal(l.status, 'success');
+    assert.equal(j.gasWei(133, ['agent']), 20n, 'its fee is counted');
+  });
+});

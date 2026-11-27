@@ -5,7 +5,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export type TxStatus = 'signed' | 'submitted' | 'success' | 'reverted' | 'replaced' | 'dropped';
+export type TxStatus = 'signed' | 'submitted' | 'success' | 'reverted' | 'replaced';
 const UNSETTLED: TxStatus[] = ['signed', 'submitted'];
 
 export interface JournalLine {
