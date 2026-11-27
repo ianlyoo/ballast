@@ -1,7 +1,9 @@
-// Read-only decision log on HSK Chain mainnet: every few minutes, apply the desk's own trade rule to the
-// real HSKSwap WHSK/USDT pool and write down what the desk would do, with every input. Nothing is sent and
-// no key is used. Each line can be checked later: the block number pins the pool state, the exchange
-// prices carry their own timestamp.
+// Read-only opportunity screen on HSK Chain mainnet: every few minutes, compare the real HSKSwap WHSK/USDT
+// pool with the exchange price and write down whether an inventory trade of a fixed size would have an edge
+// after its fee and gas, with every input. It is NOT the desk's decision: it shares only the desk's gap
+// threshold (fee + buffer); the desk also weighs its inventory, risk settings and mandate, so an OPPORTUNITY
+// row does not show that the desk would trade. Nothing is sent and no key is used. Each line can be checked
+// later: the block number pins the pool state, the exchange price carries its own timestamp.
 //   npx tsx scripts/mainnet-watch.ts              (loops; WATCH_EVERY_SEC=300, WATCH_ONCE=1 for one line)
 import { errorCode } from '../src/errors.js';
 import { appendFileSync, mkdirSync } from 'node:fs';
@@ -56,11 +58,13 @@ async function once() {
   const feeBps = fee / 100;
   const gapBps = Math.round(((q.price - spot) / q.price) * 10000); // > 0: pool cheaper than exchanges
   const edgeBps = feeBps + DEFAULT_SETTINGS.tradeBufferBps;
-  const gasUsd = (Number(buy.gas) * Number(gasPrice)) / 1e18 * q.price;
-  // the desk's rule: an inventory trade only when the gap beats fee + buffer; then check it at size, after gas
+  // the direction the gap points to, and that direction's own gas estimate
   const side = gapBps > 0 ? 'buy WHSK' : 'sell WHSK';
+  const gasUnits = gapBps > 0 ? buy.gas : sell.gas;
+  const gasUsd = (Number(gasUnits) * Number(gasPrice)) / 1e18 * q.price;
+  // the screen: a gap past fee + buffer (the desk's threshold), then the edge at this size after gas
   const execEdgeUsd = gapBps > 0 ? (q.price - buyPx) * (SIZE_USD / buyPx) : (sellPx - q.price) * (SIZE_USD / q.price);
-  const decision = Math.abs(gapBps) <= edgeBps ? 'WAIT' : execEdgeUsd - gasUsd > 0 ? 'TRADE' : 'WAIT';
+  const screen = Math.abs(gapBps) <= edgeBps ? 'NONE' : execEdgeUsd - gasUsd > 0 ? 'OPPORTUNITY' : 'NONE';
   const why = Math.abs(gapBps) <= edgeBps
     ? `pool is ${Math.abs(gapBps)} bps ${gapBps > 0 ? 'below' : 'above'} exchanges, inside fee ${feeBps} + buffer ${DEFAULT_SETTINGS.tradeBufferBps} bps`
     : `gap ${Math.abs(gapBps)} bps beats fee + buffer; an inventory trade (${side}, ${SIZE_USD} USDT, fee included) marks ${execEdgeUsd >= 0 ? "+" : ""}${execEdgeUsd.toFixed(3)} USDT at the exchange price, against gas ${gasUsd.toFixed(4)} USDT`;
@@ -68,11 +72,11 @@ async function once() {
     t: new Date().toISOString(), chainId: 177, block: Number(block.number), blockTime: Number(block.timestamp), pool,
     exchange: { price: q.price, source: q.source, bid: q.bid, ask: q.ask, at: q.at },
     pool_: { spot, spotTick: slot0[1], twapTick, twap: usdAt(twapTick), liquidity: liquidity.toString(), feeBps },
-    atSize: { usd: SIZE_USD, buyPx, sellPx, gasUnits: Number(buy.gas), gasPriceGwei: Number(gasPrice) / 1e9, gasUsd },
-    gapBps, edgeBps, decision, why,
+    atSize: { usd: SIZE_USD, side, buyPx, sellPx, gasUnits: Number(gasUnits), gasPriceGwei: Number(gasPrice) / 1e9, gasUsd },
+    gapBps, edgeBps, screen, why,
   };
   appendFileSync(`${dir}/${new Date().toISOString().slice(0, 10)}.jsonl`, JSON.stringify(row) + '\n');
-  console.log(`${row.t} block ${row.block} exch ${q.price} pool ${spot.toFixed(5)} gap ${gapBps} bps -> ${decision}: ${why}`);
+  console.log(`${row.t} block ${row.block} exch ${q.price} pool ${spot.toFixed(5)} gap ${gapBps} bps -> ${screen}: ${why}`);
 }
 
 const every = Number(process.env.WATCH_EVERY_SEC ?? 300) * 1000;
