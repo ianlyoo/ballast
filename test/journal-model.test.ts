@@ -1,7 +1,8 @@
 // The transaction journal against a model chain, driven by seeded random interleavings: our sends (some with a
 // deadline, some deliberate refusals), mining in the background and on demand, a key's nonce taken by another
 // transaction (repriced, cancelled or different), mempool drops, RPC reads that fail or miss, lost and refused
-// broadcasts, and restarts on the same journal file. The production Tx and TxJournal run unchanged over a real
+// broadcasts, restarts on the same journal file, a role's key rotated in a restart, and journal appends
+// that take time (a slow disk). The production Tx and TxJournal run unchanged over a real
 // viem client; only the node is simulated. After every seed the chain is allowed to settle and these must hold:
 //   - every transaction mined from our keys at a nonce we signed for is counted once, under its own hash, with
 //     the fee the chain charged (and nothing else is counted);
@@ -9,7 +10,10 @@
 //   - nothing stays pending once the chain has settled it; nothing is pending at all after settling (what
 //     recovery cannot finish, the owner cancels through Tx.stuck / Tx.cancelStuck, the confirmed path);
 //   - one signed send per key and nonce (the gate), apart from a cancellation of our own and a send known never offered;
-//   - a send with a deadline is never first offered to a node after it;
+//   - every signature is one the generator authorized (its sender, call and value; a cancellation also its
+//     nonce), at most once, and one with a deadline is made at or before it (checked at the key itself, so no
+//     path in the code under test is trusted; recovery authorizes nothing, so it can sign nothing);
+//   - a send with a deadline is never first offered to a node after it (every first offer, accepted or not);
 //   - a repricing of a deliberate refusal keeps the refusal; any other replacement has none.
 //   SEEDS=500 npx tsx --test test/journal-model.test.ts
 import assert from 'node:assert/strict';
@@ -27,7 +31,10 @@ import type { Clients, Role } from '../src/wallet.js';
 const CHAIN = { id: 133, name: 'model', nativeCurrency: { name: 'HSK', symbol: 'HSK', decimals: 18 }, rpcUrls: { default: { http: ['http://model'] } } } as const;
 const BASE_FEE = 1_000_000_000n;
 const REVERT = '0xdead';
-const KEYS: Record<string, Hex> = { agent: keccak256(toBytes('model:agent')), owner: keccak256(toBytes('model:owner')) };
+// each role has two keys, one in use at a time (a restart can rotate it)
+const KEYS: Record<string, Hex[]> = { agent: [keccak256(toBytes('model:agent')), keccak256(toBytes('model:agent:2'))], owner: [keccak256(toBytes('model:owner')), keccak256(toBytes('model:owner:2'))] };
+const ALL = Object.values(KEYS).flat();
+const keyOf = (addr: string) => ALL.find((k) => privateKeyToAccount(k).address.toLowerCase() === addr.toLowerCase())!;
 const SINK: Address = '0x00000000000000000000000000000000000000b2';
 
 function rng(seed: number) {
@@ -45,7 +52,7 @@ class ModelChain {
   mempool = new Map<Hex, MTx>();
   mined = new Map<Hex, MTx>();
   receipts = new Map<Hex, Receipt>();
-  firstSeen = new Map<Hex, number>();
+  firstOffered = new Map<Hex, number>(); // every first eth_sendRawTransaction of a hash, accepted or not
   clock = 1_800_000_000_000;
   faults = { read: 0, miss: 0, lostAck: 0, refuse: 0, mine: 0 };
   constructor(private r: ReturnType<typeof rng>) {}
@@ -98,7 +105,6 @@ class ModelChain {
       this.mempool.delete(rival.hash);
     }
     this.mempool.set(hash, t);
-    if (!this.firstSeen.has(hash)) this.firstSeen.set(hash, this.clock);
     return hash;
   }
 
@@ -146,6 +152,8 @@ class ModelChain {
             logsBloom: `0x${'00'.repeat(256)}`, status: r.status === 'success' ? '0x1' : '0x0', type: '0x2' };
         }
         case 'eth_sendRawTransaction': {
+          const h = keccak256(params![0]);
+          if (!this.firstOffered.has(h)) this.firstOffered.set(h, this.clock);
           if (this.r.chance(this.faults.refuse)) throw new Error('model: connection refused');
           const hash = await this.accept(params![0]);
           if (this.r.chance(this.faults.lostAck)) throw new Error('model: socket hang up');
@@ -157,27 +165,75 @@ class ModelChain {
   }
 }
 
-function clientsOn(chain: ModelChain): Clients {
+/// What the generator (standing in for the owner and the desk) allowed to be signed, and every signature the keys
+/// actually made. Recorded at the key, beneath the code under test.
+type Auth = { from: string; to: string; data: string; value: bigint; nonce?: number; notAfter?: number; used?: boolean; op: string };
+type Signature = { at: number; from: string; to: string; data: string; value: bigint; nonce: number };
+const norm = (t: { to?: string | null; data?: string; value?: bigint }) => ({ to: (t.to ?? '').toLowerCase(), data: (t.data ?? '0x').toLowerCase(), value: t.value ?? 0n });
+
+function clientsOn(chain: ModelChain, inUse: Record<string, number>, signatures: Signature[]): Clients {
   const transport = custom({ request: (a: any) => chain.request(a) }, { retryCount: 0 });
   const pub = createPublicClient({ chain: CHAIN, transport, pollingInterval: 2, cacheTime: 0 });
   const wallets = new Map<string, any>();
-  const account = async (role: Role) => privateKeyToAccount(KEYS[role]);
+  const account = async (role: Role) => privateKeyToAccount(KEYS[role][inUse[role]]);
+  const recorded = (k: Hex) => {
+    const a = privateKeyToAccount(k);
+    return { ...a, signTransaction: (t: any, o?: any) => { signatures.push({ at: chain.clock, from: a.address, nonce: Number(t.nonce), ...norm(t) }); return a.signTransaction(t, o); } };
+  };
   return {
     net: { name: 'fork', chainId: 133 } as any, pub: pub as any, account,
-    wallet: async (role: Role) => { if (!wallets.has(role)) wallets.set(role, createWalletClient({ account: await account(role), chain: CHAIN, transport })); return wallets.get(role); },
+    wallet: async (role: Role) => {
+      const k = KEYS[role][inUse[role]];
+      if (!wallets.has(k)) wallets.set(k, createWalletClient({ account: recorded(k), chain: CHAIN, transport }));
+      return wallets.get(k);
+    },
   };
+}
+
+/// A journal on a slow disk: each append takes up to 1.5 s of model time.
+class SlowJournal extends TxJournal {
+  constructor(file: string, private chain: ModelChain, private r: ReturnType<typeof rng>) { super(file); }
+  override add(l: Parameters<TxJournal['add']>[0]) { const full = super.add(l); this.chain.clock += this.r.int(1_500); return full; }
+}
+
+/// Every signature matches one authorization (used once), made by its sender, at or before its deadline.
+function checkSignatures(signatures: Signature[], auths: Auth[], trace: string[]) {
+  seen['signatures checked at the key'] = (seen['signatures checked at the key'] ?? 0) + signatures.length;
+  for (const sg of signatures) {
+    const a = auths.find((x) => !x.used && x.from.toLowerCase() === sg.from.toLowerCase() && x.to === sg.to && x.data === sg.data && x.value === sg.value && (x.nonce === undefined || x.nonce === sg.nonce));
+    const what = `${sg.from.slice(0, 8)} nonce ${sg.nonce} to ${sg.to.slice(0, 8)} data ${sg.data.slice(0, 12)} value ${sg.value}`;
+    assert.ok(a, `signed without authorization: ${what}\n${trace.join('\n')}`);
+    a.used = true;
+    assert.ok(a.notAfter === undefined || sg.at <= a.notAfter, `the signer was asked ${(sg.at - a.notAfter!) / 1000}s after the deadline of ${a.op}: ${what}\n${trace.join('\n')}`);
+  }
 }
 
 async function runSeed(seed: number, steps: number) {
   const r = rng(seed);
   const chain = new ModelChain(r);
-  const c = clientsOn(chain);
+  const inUse: Record<string, number> = { agent: 0, owner: 0 }, signatures: Signature[] = [], auths: Auth[] = [];
+  const c = clientsOn(chain, inUse, signatures);
   const file = join(mkdtempSync(join(tmpdir(), 'ballast-model-')), 'journal.jsonl');
   const realNow = Date.now;
   Date.now = () => chain.clock;
   const roles = ['agent', 'owner'] as const;
-  let tx = new Tx(c, true, new TxJournal(file), 40);
+  const start = () => new Tx(c, true, new SlowJournal(file, chain, r), 40);
+  let tx = start();
   const trace: string[] = [`journal ${file}`];
+  const from = (role: Role) => privateKeyToAccount(KEYS[role][inUse[role]]).address;
+  const allow = (role: Role, op: string, t: { to: string; data?: Hex; value?: bigint; notAfter?: number }) => auths.push({ from: from(role), ...norm(t), notAfter: t.notAfter, op });
+  // the owner confirms each stuck send shown (Tx.stuck), signing in with the key that sent it, or (when
+  // `asIs`) with whatever key the role holds now; a code base without the confirmed path offers nothing
+  const ownerCancels = async (asIs: boolean) => {
+    const t = tx as any;
+    if (typeof t.stuck !== 'function') return;
+    for (const st of await t.stuck()) {
+      auths.push({ from: st.from, to: st.from.toLowerCase(), data: '0x', value: 0n, nonce: st.nonce, op: `cancel ${st.from.slice(0, 8)}:${st.nonce}` });
+      if (!asIs && from(st.role).toLowerCase() !== st.from.toLowerCase()) { inUse[st.role] = KEYS[st.role].indexOf(keyOf(st.from)); tx = start(); }
+      await (tx as any).cancelStuck(st).catch((e: any) => { if (e?.code === 'tx:wrong_wallet') seen['cancel refused: wrong wallet'] = (seen['cancel refused: wrong wallet'] ?? 0) + 1; });
+    }
+  };
+  const outside = (k: Hex) => createWalletClient({ account: privateKeyToAccount(k), chain: CHAIN, transport: custom({ request: (a: any) => chain.request(a) }, { retryCount: 0 }) });
   try {
     for (let i = 0; i < steps; i++) {
       chain.faults = { read: r.chance(0.3) ? 0.08 : 0, miss: r.chance(0.4) ? 0.25 : 0, lostAck: r.chance(0.3) ? 0.4 : 0, refuse: r.chance(0.2) ? 0.4 : 0, mine: r.chance(0.5) ? 0.15 : 0 };
@@ -189,9 +245,15 @@ async function runSeed(seed: number, steps: number) {
           const kind = r.int(3);
           trace.push(`${i}: send ${role} ${['pay', 'deadline', 'refusal'][kind]}`);
           const s = tx as any;
-          if (kind === 0) await tx.pay(role, `pay ${i}`, SINK, BigInt(i + 1));
-          else if (kind === 1) await s.wait(role, `call ${i}`, await s.submit(role, `call ${i}`, { to: SINK, data: toHex(`call ${i}`), notAfter: chain.clock + (5 + r.int(30)) * 1_000 }));
-          else await s.wait(role, `refused ${i} → refused: BadRange`, await s.submit(role, `refused ${i} → refused: BadRange`, { to: SINK, data: `${REVERT}${i.toString(16).padStart(4, '0')}`, gas: 600_000n }, { refusal: 'BadRange' }), 'BadRange');
+          if (kind === 0) { allow(role, `pay ${i}`, { to: SINK, value: BigInt(i + 1) }); await tx.pay(role, `pay ${i}`, SINK, BigInt(i + 1)); }
+          else if (kind === 1) {
+            const notAfter = chain.clock + (3 + r.int(30)) * 1_000 + r.int(1_000);
+            allow(role, `call ${i}`, { to: SINK, data: toHex(`call ${i}`), notAfter });
+            await s.wait(role, `call ${i}`, await s.submit(role, `call ${i}`, { to: SINK, data: toHex(`call ${i}`), notAfter }));
+          } else {
+            allow(role, `refused ${i}`, { to: SINK, data: `${REVERT}${i.toString(16).padStart(4, '0')}` as Hex });
+            await s.wait(role, `refused ${i} → refused: BadRange`, await s.submit(role, `refused ${i} → refused: BadRange`, { to: SINK, data: `${REVERT}${i.toString(16).padStart(4, '0')}`, gas: 600_000n }, { refusal: 'BadRange' }), 'BadRange');
+          }
         } else if (op === 3) { trace.push(`${i}: mine`); chain.mine(); }
         else if (op === 4) {
           // another transaction takes the nonce of one of ours still in flight: same call repriced, a cancel, or another call
@@ -199,26 +261,31 @@ async function runSeed(seed: number, steps: number) {
           if (!open.length) continue;
           const l = r.pick(open);
           const ours = parseTransaction(l.raw as Hex);
-          const how = r.int(3), w = await c.wallet(Object.entries(KEYS).find(([k]) => privateKeyToAccount(KEYS[k]).address.toLowerCase() === l.from!.toLowerCase())![0] as Role);
+          const how = r.int(3), w = outside(keyOf(l.from!)); // (signed outside the desk: not through its keys)
           const fees = { maxFeePerGas: ours.maxFeePerGas! * 2n, maxPriorityFeePerGas: ours.maxPriorityFeePerGas! * 2n };
           const body = how === 0 ? { to: ours.to!, data: ours.data, value: ours.value } : how === 1 ? { to: l.from as Address, value: 0n } : { to: SINK, value: 7n, data: '0xbeef' as Hex };
           const raw = await w.signTransaction(await w.prepareTransactionRequest({ ...body, nonce: l.nonce, gas: 600_000n, ...fees }));
           trace.push(`${i}: replace ${l.hash.slice(0, 8)} ${['repriced', 'cancelled', 'replaced'][how]}`);
           await chain.accept(raw).catch(() => undefined);
         } else if (op === 5) { const t = r.pick([...chain.mempool.values()]); if (t) { chain.mempool.delete(t.hash); trace.push(`${i}: drop ${t.hash.slice(0, 8)}`); } }
-        else if (op === 6) { trace.push(`${i}: restart`); tx = new Tx(c, true, new TxJournal(file), 40); }
-        else if (op === 7 && r.chance(0.3)) { trace.push(`${i}: owner cancels what is stuck`); for (const s of await tx.stuck()) await tx.cancelStuck(s); }
+        else if (op === 6) {
+          const rotate = r.chance(0.4) ? role : undefined;
+          if (rotate) { inUse[rotate] = 1 - inUse[rotate]; seen['key rotations'] = (seen['key rotations'] ?? 0) + 1; }
+          trace.push(`${i}: restart${rotate ? ` with ${rotate} key ${inUse[rotate]}` : ''}`); tx = start();
+        } else if (op === 7 && r.chance(0.3)) { const asIs = r.chance(0.5); trace.push(`${i}: owner cancels what is stuck${asIs ? ' (with the key in use)' : ''}`); await ownerCancels(asIs); }
         else { trace.push(`${i}: reconcile`); await tx.reconcile(); }
       } catch { /* a failed operation is part of the run; the invariants judge the outcome */ }
     }
     // the chain settles: no faults; mine whatever is in flight, reconcile, repeat
+    checkSignatures(signatures.splice(0), auths, trace);
     chain.faults = { read: 0, miss: 0, lostAck: 0, refuse: 0, mine: 0 };
-    tx = new Tx(c, true, new TxJournal(file), 40);
+    tx = start();
     // what recovery cannot finish, the owner cancels (the confirmed path: Tx.stuck, then Tx.cancelStuck)
     for (let k = 0; k < 8; k++) {
       chain.mine(true); await tx.reconcile().catch(() => undefined);
-      if (k === 3) for (const s of await tx.stuck().catch(() => [])) await tx.cancelStuck(s).catch(() => undefined);
+      if (k === 3) await ownerCancels(false).catch(() => undefined);
     }
+    checkSignatures(signatures.splice(0), auths, trace);
     check(chain, new TxJournal(file), trace);
     tally(new TxJournal(file), chain);
   } finally { Date.now = realNow; }
@@ -227,7 +294,7 @@ async function runSeed(seed: number, steps: number) {
 function check(chain: ModelChain, j: TxJournal, trace: string[]) {
   const short = (v: unknown) => (typeof v === 'string' && v.startsWith('0x') && v.length > 20 ? v.slice(0, 10) : v);
   const ctx = () => `\n${trace.join('\n')}\njournal:\n${j.lines().map(({ raw: _r, t: _t, chainId: _c, ...l }) => JSON.stringify(Object.fromEntries(Object.entries(l).map(([k, v]) => [k, short(v)])))).join('\n')}`;
-  const ours = new Set(Object.values(KEYS).map((k) => privateKeyToAccount(k).address.toLowerCase()));
+  const ours = new Set(ALL.map((k) => privateKeyToAccount(k).address.toLowerCase()));
   const lines = j.lines(), latest = j.latest(), receipts = j.receipts();
   const signedNonces = new Set(lines.filter((l) => l.status === 'signed').map((l) => `${l.from!.toLowerCase()}:${l.nonce}`));
   // counted once, under its own hash, at the chain's fee; nothing counted that did not mine
@@ -257,7 +324,7 @@ function check(chain: ModelChain, j: TxJournal, trace: string[]) {
   for (const [k, n] of perNonce) assert.equal(n, 1, `two sends signed for ${k}${ctx()}`);
   // a deadline is about the first offer to a node
   for (const l of lines) if (l.status === 'signed' && l.notAfter !== undefined) {
-    const seen = chain.firstSeen.get(l.hash as Hex);
+    const seen = chain.firstOffered.get(l.hash as Hex);
     assert.ok(seen === undefined || seen <= l.notAfter, `offered ${(seen! - l.notAfter) / 1000}s after its deadline: ${l.hash}${ctx()}`);
   }
   // a deliberate refusal is journaled with it; a repricing keeps it; a cancellation or another call has none
@@ -291,6 +358,7 @@ function tally(j: TxJournal, chain: ModelChain) {
   for (const l of latest) if (l.status === 'replaced') add(`replaced: ${l.replacement}`);
   add('own receipts', latest.filter((l) => (l.status === 'success' || l.status === 'reverted') && !l.replaces).length);
   add('our cancellations', lines.filter((l) => l.status === 'signed' && l.cancels).length);
+  add('unsent (the deadline passed while the line was written)', latest.filter((l) => l.status === 'unsent').length);
   add('blocks', chain.head - 100);
 }
 
