@@ -10,12 +10,12 @@ import type { Clients } from './wallet.js';
 import { classify, CodedError } from './errors.js';
 import type { Tx } from './setup.js';
 import { checkSettings, type SettingsStore } from './settings.js';
+import { FlowBook, type Counters } from './flows.js';
 
 export interface DeskConfig {
   vault: Address;
   hskIsToken0: boolean;
-  start: { amount0: bigint; amount1: bigint }; // what the owner deposited: the "just hold" benchmark
-  startFair: number; // the exchange price when it was deposited: the "start" benchmark
+  flowsFile?: string; // where the owner's capital flows are valued (flows.ts); in memory if absent
 }
 
 /// Gas an exit takes at most (pull + one sale; testnet-2 used 365k + 172k), with room: kept in reserve.
@@ -26,7 +26,7 @@ export const REBALANCE_GAS_LIMIT = 1_200_000n;
 /// The fee cap a tick prices its sends at; a send never pays more per gas than this.
 export interface FeeCap { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }
 
-export interface Snapshot extends Pnl { state: DeskState; tokenId: bigint; fees: FeeCap }
+export interface Snapshot extends Pnl { state: DeskState; tokenId: bigint; fees: FeeCap; counters: Counters }
 
 type Sent = { label: string; hash: string; link: string; gasWei: string };
 
@@ -34,8 +34,9 @@ export class Desk {
   private vaultAbi = vaultArtifact().abi;
   /// The last quote the feed gave, with the exchange's own time (marks between ticks carry that time).
   lastQuote: FairQuote | null = null;
+  readonly flows: FlowBook;
   constructor(private c: Clients, public cfg: DeskConfig, public feed: FairFeed, public ledger: Ledger, public settings: Settings, private tx: Tx,
-    private store?: SettingsStore) {}
+    private store?: SettingsStore) { this.flows = new FlowBook(cfg.flowsFile, c.net.chainId, cfg.vault); }
 
   /// A new quote from the feed; it refuses one that is stale or malformed (market.ts).
   async quote(): Promise<FairQuote> {
@@ -66,6 +67,8 @@ export class Desk {
     const blockNumber = await this.c.pub.getBlockNumber({ cacheTime: 0 }); // viem caches it for 4 s otherwise: a mark must see the latest block
     const read = <T>(address: Address, abi: any, functionName: string, args: unknown[] = []) =>
       this.c.pub.readContract({ address, abi, functionName, args, blockNumber }) as Promise<T>;
+    const [d0, d1, w0, w1] = await Promise.all(['deposited0', 'deposited1', 'withdrawn0', 'withdrawn1'].map((f) => read<bigint>(v, this.vaultAbi, f)));
+    const counters: Counters = { deposited0: d0, deposited1: d1, withdrawn0: w0, withdrawn1: w1 };
     const [pool, npm, token0, token1, tokenId, stopped, paused, last, m] = await Promise.all([
       read<Address>(v, this.vaultAbi, 'pool'), read<Address>(v, this.vaultAbi, 'positionManager'),
       read<Address>(v, this.vaultAbi, 'token0'), read<Address>(v, this.vaultAbi, 'token1'),
@@ -113,8 +116,13 @@ export class Desk {
     // collected fees sit in the idle balances already; principal is everything that is not a fee
     const navUsd = usd(bal0 + (position?.amount0 ?? 0n) + owed0, bal1 + (position?.amount1 ?? 0n) + owed1);
     const feesUsd = usd(earned0 + owed0, earned1 + owed1);
-    const startUsd = at(this.cfg.startFair)(this.cfg.start.amount0, this.cfg.start.amount1);
-    const holdUsd = usd(this.cfg.start.amount0, this.cfg.start.amount1);
+    // capital: every flow at the price it was valued at; one not yet valued (since the last tick) at this price
+    const flowUsd = (price: number, d: Counters) => at(price)(d.deposited0, d.deposited1) - at(price)(d.withdrawn0, d.withdrawn1);
+    const capitalUsd = this.flows.flows().reduce((a, f) => a + flowUsd(f.price, {
+      deposited0: BigInt(f.delta.deposited0), deposited1: BigInt(f.delta.deposited1), withdrawn0: BigInt(f.delta.withdrawn0), withdrawn1: BigInt(f.delta.withdrawn1),
+    }), 0) + flowUsd(fair, this.flows.unseen(counters));
+    // hold: the owner's wealth had he never deposited = net tokens in, at this price (a withdrawal moves both sides alike)
+    const holdUsd = usd(d0 - w0, d1 - w1);
     const gasUsd = (Number(this.gasWeiSpent(blockNumber)) / 1e18) * fair; // HSK gas valued at the same price
     const vsHoldUsd = navUsd - gasUsd - holdUsd;
     const vsHoldPct = holdUsd > 0 ? (vsHoldUsd / holdUsd) * 100 : 0;
@@ -126,8 +134,8 @@ export class Desk {
       gasLeftWei, gasReserveWei: EXIT_GAS_UNITS * fees.maxFeePerGas, sendCostWei: REBALANCE_GAS_LIMIT * fees.maxFeePerGas, riskUsd,
     };
     return {
-      state, tokenId, fees, fair, priceAt, block: Number(blockNumber), navUsd, principalUsd: navUsd - feesUsd, feesUsd, startUsd, holdUsd, gasUsd,
-      vsStartUsd: navUsd - gasUsd - startUsd, vsHoldUsd, vsHoldPct,
+      state, tokenId, fees, counters, fair, priceAt, block: Number(blockNumber), navUsd, principalUsd: navUsd - feesUsd, feesUsd, capitalUsd, holdUsd, gasUsd,
+      vsCapitalUsd: navUsd - gasUsd - capitalUsd, vsHoldUsd, vsHoldPct,
     };
   }
 
@@ -147,6 +155,7 @@ export class Desk {
       return { action, entry: this.ledger.add({ kind: 'hold', reason: action.reason, facts: action.facts }) };
     }
     const snap = await this.snapshot(q.price, q.at);
+    this.flows.record(snap.counters, snap.block!, q.price, q.at); // the owner's new flows, valued at this quote
     let action = decide(snap.state, this.settings);
     const note = { at: q.at, fair: q.price, source: q.source, bid: q.bid, ask: q.ask, action: action.kind, reason: action.reason, facts: action.facts };
     const noteHash = keccak256(toBytes(JSON.stringify(note, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))));
@@ -156,7 +165,7 @@ export class Desk {
     if (action.kind === 'exit' && txs.length === 0 && !error) action = { kind: 'hold', reason: reason ?? action.reason, facts: action.facts };
     let after: Snapshot | null = snap;
     if (txs.length) after = await this.snapshot(q.price, q.at).catch((e) => { error ??= classify(e).code; return null; });
-    const nav = after ? (({ state: _s, tokenId: _t, fees: _f, ...n }) => n)(after) : undefined;
+    const nav = after ? (({ state: _s, tokenId: _t, fees: _f, counters: _c, ...n }) => n)(after) : undefined;
     const entry = this.ledger.add({
       kind: action.kind, reason: `${reason ?? action.reason}${error ? ` Interrupted: ${error}.` : ''}`, noteHash, txs, nav,
       facts: { ...action.facts, quote: q, ...(error ? { error } : {}) },

@@ -18,10 +18,10 @@ export interface Pnl {
   block?: number; // every chain read of this mark is at this block
   navUsd: number; // idle + position principal + uncollected fees
   principalUsd: number; feesUsd: number; // fees: collected so far + still owed
-  startUsd: number; // the deposit, at the price when it was made
-  holdUsd: number; // the deposit's tokens, at today's price
+  capitalUsd: number; // net capital in: each deposit minus each withdrawal, at the exchange price when it was seen
+  holdUsd: number; // net tokens in (deposited minus withdrawn, per token), at this mark's price: the "never deposited" benchmark
   gasUsd: number;
-  vsStartUsd: number; vsHoldUsd: number; vsHoldPct: number; // net of gas
+  vsCapitalUsd: number; vsHoldUsd: number; vsHoldPct: number; // net of gas
 }
 
 const big = (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toString() : v);

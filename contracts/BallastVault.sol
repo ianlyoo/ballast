@@ -67,6 +67,12 @@ contract BallastVault is ReentrancyGuard {
     uint256 public feesEarned0;
     uint256 public feesEarned1;
 
+    /// The owner's capital flows per pool token, so a benchmark can net them (plain transfers in are not counted).
+    uint256 public deposited0;
+    uint256 public deposited1;
+    uint256 public withdrawn0;
+    uint256 public withdrawn1;
+
     event AgentSet(address agent);
     event MandateSet(Mandate mandate);
     event Paused(bool paused);
@@ -77,6 +83,7 @@ contract BallastVault is ReentrancyGuard {
     event Swapped(bool zeroForOne, uint256 amountIn, uint256 amountOut, int24 limitTick);
     event StoppedOut(address indexed caller, int24 twapTick, bool byBand, bytes32 noteHash);
     event Withdrawn(address indexed token, address indexed to, uint256 amount);
+    event Deposited(address indexed token, uint256 amount);
 
     error NotOwner();
     error NotAgent();
@@ -94,6 +101,7 @@ contract BallastVault is ReentrancyGuard {
     error PositionOpen();
     error NothingToSell();
     error NotStopped();
+    error NotPoolToken();
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -167,7 +175,19 @@ contract BallastVault is ReentrancyGuard {
         _closePosition();
     }
 
+    /// The owner funds the vault with a pool token; the amount is counted as capital in.
+    function deposit(address token, uint256 amount) external onlyOwner nonReentrant {
+        if (token == token0) deposited0 += amount;
+        else if (token == token1) deposited1 += amount;
+        else revert NotPoolToken();
+        IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+        emit Deposited(token, amount);
+    }
+
+    /// Any token, to any address, at any time; pool tokens are counted as capital out.
     function withdraw(address token, address to, uint256 amount) external onlyOwner nonReentrant {
+        if (token == token0) withdrawn0 += amount;
+        else if (token == token1) withdrawn1 += amount;
         IERC20(token).safeTransfer(to, amount);
         emit Withdrawn(token, to, amount);
     }

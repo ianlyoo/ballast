@@ -45,7 +45,7 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
     fromBlock = (await c.pub.getBlockNumber()) + 1n;
     w = await deployDemo(c, tx, DEMO_DEFAULTS(FAIR));
     await warp(c, 120); // the new pool's TWAP needs one window of history
-    desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
+    desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0 },
       new ReplayFeed([{ price: FAIR }, { price: FAIR }]), new Ledger(`/tmp/ballast-gate1-${Date.now()}.jsonl`), { ...DEFAULT_SETTINGS }, tx);
   });
 
@@ -132,7 +132,7 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
     const tokens = [w.token0, w.token1];
     const transfersIn = await Promise.all(tokens.map((t) => moved(t, 'to')));
     const transfersOut = await Promise.all(tokens.map((t) => moved(t, 'from')));
-    const ownerDeposits = [BigInt(w.start.amount0), BigInt(w.start.amount1)];
+    const ownerDeposits = [await read<bigint>(w.vault, V, 'deposited0'), await read<bigint>(w.vault, V, 'deposited1')]; // counted by the vault's deposit()
     const held = [await bal(w.token0), await bal(w.token1)];
     for (const i of [0, 1]) {
       // in = the owner's deposit + what pulls returned (principal + fees) + what swaps bought
@@ -150,7 +150,7 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
     // what the exit could not sell inside the bound stays as inventory: counted, valued, reported
     report.riskLeft = { whsk: held[0], usd: snap.state.riskUsd };
     report.pnl = { fair: FAIR, navUsd: snap.navUsd, principalUsd: snap.principalUsd, feesUsd: snap.feesUsd, gasUsd: snap.gasUsd,
-      startUsd: snap.startUsd, holdUsd: snap.holdUsd, vsHoldUsd: snap.vsHoldUsd, vsStartUsd: snap.vsStartUsd };
+      capitalUsd: snap.capitalUsd, holdUsd: snap.holdUsd, vsHoldUsd: snap.vsHoldUsd, vsCapitalUsd: snap.vsCapitalUsd };
   });
 
   it('the owner withdraws exactly the reconciled balances', async () => {

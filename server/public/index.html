@@ -142,7 +142,7 @@ async function refresh() {
   $('net').replaceChildren('HSK Chain ' + s.network + ' (' + s.chainId + ') · ', el('a', { href: s.links.vault, target: '_blank' }, 'vault ↗'), ' · ', el('a', { href: s.links.pool, target: '_blank' }, 'HSKSwap pool ↗'), ' · chat model: ' + s.chatModel);
   const at = new Date(s.priceAt * 1000).toLocaleTimeString('en-GB');
   $('nav').textContent = usd(s.navUsd); $('split').textContent = `principal ${usd(s.principalUsd)} + fees ${usd(s.feesUsd)} · at ${s.fair.toFixed(5)} (${s.priceSource}, ${at}${s.priceFresh ? '' : `, STALE: ${s.priceAgeSec}s old`})`;
-  $('hold').textContent = `holding ${usd(s.holdUsd)} · start ${usd(s.startUsd)} (${sgn(s.vsStartUsd)}) · gas ${(s.gasUsd / s.fair).toFixed(5)} HSK`;
+  $('hold').textContent = `holding ${usd(s.holdUsd)} · net capital in ${usd(s.capitalUsd)} (${sgn(s.vsCapitalUsd)}) · gas ${(s.gasUsd / s.fair).toFixed(5)} HSK`;
   $('vs').textContent = sgn(s.vsHoldUsd) + ' (' + pct(s.vsHoldPct) + ')'; $('vs').className = 'v ' + (s.vsHoldPct >= 0 ? 'good' : 'bad');
   $('fees').textContent = usd(s.feesUsd);
   $('desk').textContent = s.stopped ? 'STOPPED' : s.paused ? 'PAUSED' : s.position ? (s.position.inRange ? 'In range' : 'Out of range') : 'Idle';

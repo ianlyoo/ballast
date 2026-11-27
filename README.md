@@ -45,7 +45,7 @@ At one exchange price, stamped with its time (`snapshot` in `src/desk.ts`):
 - **value** = idle balances + the position's amounts (from its liquidity at the pool price) + fees owed (a simulated `collect`);
 - **fees** = fees collected (booked on chain at each close, apart from principal) + fees owed; **principal** = value − fees;
 - **gas** = every agent transaction in the ledger, counted once, valued at the same price;
-- **vs holding** = value − gas − the deposited quantities at today's price; **vs start** = value − gas − the deposit at the price it was made.
+- **vs holding** = value − gas − the net tokens you put in (deposited minus withdrawn, per token) at today's price: how far ahead you are of never having deposited. **vs net capital in** = value − gas − each deposit minus each withdrawal, valued at the exchange price the desk held when it first saw that flow (its next tick). The vault counts flows that go through `deposit()` and `withdraw()`, so a withdrawal or a top-up at an unchanged price moves neither figure (`test/vault.test.ts`, "capital flows"). Tokens sent to the vault by a plain transfer are not counted as capital and would show as gain.
 
 The position NFT is not burned on close; it stays as the record.
 
@@ -60,7 +60,7 @@ The position NFT is not burned on close; it stays as the record.
 | arbitrage and spread opportunities | the desk trades a gap only when it beats fee + buffer (an inventory trade, its fee paid); otherwise it waits and keeps quoting. It is paid its share of the fee on fills, not a spread |
 | sustained profitability with strict risk controls | the on‑chain mandate (caps, widths, TWAP guard, frequency), the loss limit against holding, the gas reserve, PnL against holding on every tick |
 | stop‑loss rules | the agent's loss‑limit exit (`pullLiquidity` → `exitSwap`); the keeper‑side band stop (`stopOut`), staged on thin pools |
-| conversational interface: positions and PnL in real time | `server/`: chat + dashboard with inventory, principal, fees, gas, vs holding and vs start at one timestamped price; decisions with explorer links |
+| conversational interface: positions and PnL in real time | `server/`: chat + dashboard with inventory, principal, fees, gas, vs holding and vs net capital in at one timestamped price; decisions with explorer links |
 | adjust position size, trade frequency, risk appetite | chat → settings (size %, interval, risk = range width, loss limit), from the next tick; the stop band → an on‑chain mandate change the owner signs |
 | adjust target assets | one vault is bound to one pool by contract; another pair is another vault (`scripts/deploy-mainnet.ts`). The chat says so |
 

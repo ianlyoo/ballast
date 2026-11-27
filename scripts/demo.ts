@@ -64,7 +64,7 @@ const wait = Math.max(Number(m.minInterval), Number(m.twapWindow)) + 2;
 await pass(wait); // the new pool's TWAP needs one full window of history before the vault will act
 
 const feed = new ReplayFeed(path.steps);
-const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
+const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, flowsFile: `${runDir}/flows.jsonl` },
   feed, ledger, { ...DEFAULT_SETTINGS }, tx, new SettingsStore(`${runDir}/settings.json`, net.chainId, w.vault)); // the server resumes from it
 let stepPrice = path.steps[0].price;
 const chat = new Chat(c, tx, desk, w, await parserFromEnv(), async () => replayQuote(stepPrice)); // chat prices at the step's quote
@@ -169,9 +169,9 @@ const summary = {
 save('summary.json', summary);
 const f = (x: number) => `${x < 0 ? '−' : ''}$${Math.abs(x).toFixed(2)}`;
 console.log('\n3. Result (USDT at one exchange price; agent gas counted once)');
-if (beforeStress) console.log(`  before the crash, at ${beforeStress.fair}: value ${f(beforeStress.navUsd)} (principal ${f(beforeStress.principalUsd)} + fees ${f(beforeStress.feesUsd)}), gas ${(beforeStress.gasUsd / beforeStress.fair).toFixed(5)} HSK; vs holding ${f(beforeStress.vsHoldUsd)} (${beforeStress.vsHoldPct.toFixed(2)}%), vs start ${f(beforeStress.vsStartUsd)}`);
+if (beforeStress) console.log(`  before the crash, at ${beforeStress.fair}: value ${f(beforeStress.navUsd)} (principal ${f(beforeStress.principalUsd)} + fees ${f(beforeStress.feesUsd)}), gas ${(beforeStress.gasUsd / beforeStress.fair).toFixed(5)} HSK; vs holding ${f(beforeStress.vsHoldUsd)} (${beforeStress.vsHoldPct.toFixed(2)}%), vs net capital in ${f(beforeStress.vsCapitalUsd)}`);
 console.log(`  vault now holds ${summary.end.idleHsk.toFixed(1)} mWHSK + ${summary.end.idleUsd.toFixed(2)} mUSDT${summary.end.position ? ' and a position' : ', no position'}; stopped=${end.state.stopped}`);
-console.log(`  after the crash, at ${end.fair}: value ${f(end.navUsd)}, fees ${f(end.feesUsd)}, gas ${(end.gasUsd / end.fair).toFixed(5)} HSK; vs holding ${f(end.vsHoldUsd)} (${end.vsHoldPct.toFixed(2)}%), vs start ${f(end.vsStartUsd)}`);
+console.log(`  after the crash, at ${end.fair}: value ${f(end.navUsd)}, fees ${f(end.feesUsd)}, gas ${(end.gasUsd / end.fair).toFixed(5)} HSK; vs holding ${f(end.vsHoldUsd)} (${end.vsHoldPct.toFixed(2)}%), vs net capital in ${f(end.vsCapitalUsd)}`);
 if (noStop !== null) console.log(`  same position with no exit: ${f(noStop)}; the exit kept ${f(end.navUsd - noStop)} (${(((end.navUsd - noStop) / noStop) * 100).toFixed(2)}%)`);
 for (const r of refusals) console.log(`  refused on chain: ${r.label} ${r.link}`);
 console.log(`  ${tx.log.length} transactions, ${tx.gas} gas, ${formatEther(gas0 - gas1)} HSK spent by the owner key (incl. gas sent to the other roles)`);

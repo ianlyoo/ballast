@@ -11,11 +11,14 @@ import { chainOf, type NetworkConfig } from './config.js';
 export type Role = 'owner' | 'agent' | 'keeper' | 'taker' | 'lp';
 export type KeySource = (role: Role) => Promise<Hex>;
 
+/// Every role's key from one seed.
+export const keysFromSeed = (s: string): KeySource => async (role) => (role === 'owner' ? keccak256(toBytes(s)) : keccak256(toBytes(`${s}:${role}`)));
+
 /// The production key source: the stdin seed, through secrets.ts only.
 export const seedKeys: KeySource = async (role) => {
   const s = await secret('seed');
   if (!s) throw new CodedError('no_seed'); // run under `company secret feed ... -- env STDIN_SECRETS=seed ...`
-  return role === 'owner' ? keccak256(toBytes(s)) : keccak256(toBytes(`${s}:${role}`));
+  return keysFromSeed(s)(role);
 };
 
 export interface Clients {

@@ -12,8 +12,8 @@ import { Desk } from '../src/desk.js';
 import { Ledger } from '../src/ledger.js';
 import { ReplayFeed } from '../src/market.js';
 import { DEFAULT_SETTINGS } from '../src/policy.js';
-import { Tx } from '../src/setup.js';
-import { addrOf, forkClients, reverts } from './helpers.js';
+import { Tx, ownerDeposit } from '../src/setup.js';
+import { TEST_SEED, addrOf, forkClients, reverts } from './helpers.js';
 
 process.env.FORK_CHAIN = '177';
 process.env.RPC_URL ??= 'http://127.0.0.1:8546';
@@ -30,7 +30,7 @@ const bal = (t: Address, who: Address) => read<bigint>(t, erc20Abi, 'balanceOf',
 describe('mainnet fork: Ballast on the real HSKSwap WHSK/USDT pool', () => {
   before(async () => {
     assert.equal(await c.pub.getChainId(), 177);
-    const out = execFileSync('npx', ['tsx', 'scripts/deploy-mainnet.ts'], { env: { ...process.env, BALLAST_NETWORK: 'fork' }, encoding: 'utf8' });
+    const out = execFileSync('npx', ['tsx', 'scripts/deploy-mainnet.ts'], { env: { ...process.env, BALLAST_NETWORK: 'fork', STDIN_SECRETS: 'seed' }, input: `${TEST_SEED}\n`, encoding: 'utf8' });
     vault = out.match(/vault (0x[0-9a-fA-F]{40})/)![1] as Address;
   });
 
@@ -48,15 +48,14 @@ describe('mainnet fork: Ballast on the real HSKSwap WHSK/USDT pool', () => {
       tokenIn: whsk, tokenOut: usdt, fee: 3000, recipient: owner, amountIn: parseEther('1000'), amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] });
     const u = await bal(usdt, owner);
     assert.ok(u > 50_000_000n, `bought ${u}`);
-    await tx.send('owner', 'deposit WHSK', { address: whsk, abi: erc20Abi, functionName: 'transfer', args: [vault, parseEther('2000')] });
-    await tx.send('owner', 'deposit USDT', { address: usdt, abi: erc20Abi, functionName: 'transfer', args: [vault, u] });
+    await ownerDeposit(tx, vault, whsk, parseEther('2000'), 'WHSK');
+    await ownerDeposit(tx, vault, usdt, u, 'USDT');
   });
 
   it('the agent quotes liquidity around the price on the real pool (real NPM mint)', async () => {
     const s0 = await read<readonly [bigint, number]>(pool, poolAbi, 'slot0');
     const poolUsd = 1.0001 ** s0[1] * 1e12; // token0 WHSK (18), token1 USDT (6)
-    const start = { amount0: await bal(whsk, vault), amount1: await bal(usdt, vault) };
-    const desk = new Desk(c, { vault, hskIsToken0: true, start, startFair: poolUsd }, new ReplayFeed([{ price: poolUsd }]),
+    const desk = new Desk(c, { vault, hskIsToken0: true }, new ReplayFeed([{ price: poolUsd }]),
       new Ledger(`/tmp/ballast-mainnet-fork-${Date.now()}.jsonl`), { ...DEFAULT_SETTINGS }, tx);
     const { action } = await desk.tick();
     assert.equal(action.kind, 'rebalance');

@@ -11,7 +11,7 @@ import { Desk } from '../src/desk.js';
 import { Ledger } from '../src/ledger.js';
 import { ReplayFeed } from '../src/market.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
-import { DEMO_DEFAULTS, Tx, deployDemo, takerMoveTo, takerRoundTrip, type World } from '../src/setup.js';
+import { DEMO_DEFAULTS, Tx, deployDemo, ownerDeposit, takerMoveTo, takerRoundTrip, type World } from '../src/setup.js';
 import { addrOf, forkClients, reverts, warp } from './helpers.js';
 
 const c = await forkClients();
@@ -34,7 +34,7 @@ const usdPerHsk = async () => {
   return w.hskIsToken0 ? p : 1 / p;
 };
 function desk(path: number[]) {
-  return new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
+  return new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0 },
     new ReplayFeed(path.map((price) => ({ price }))), new Ledger('/tmp/ballast-test-ledger.jsonl'), { ...DEFAULT_SETTINGS }, tx);
 }
 
@@ -168,6 +168,30 @@ describe('BallastVault on an HSK testnet fork', () => {
     assert.equal(rc.status, 'success');
     assert.equal(parseEventLogs({ abi: V, logs: rc.logs, eventName: 'Swapped' }).length, 0);
     assert.equal(await read<boolean>(w.vault, V, 'stopped'), true);
+  });
+
+  it('capital flows: a flat-price withdrawal or deposit moves neither benchmark; each flow keeps its own price', async () => {
+    const d = desk([FAIR]);
+    const owner = await addrOf(c, 'owner');
+    const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1e-9, `${what}: ${a} vs ${b}`);
+    const before = await d.snapshot(FAIR);
+    const out = (await read<bigint>(w.usd, erc20Abi, 'balanceOf', [w.vault])) / 2n;
+    assert.ok(out > 0n);
+    await tx.send('owner', 'withdraw half the USDT', { address: w.vault, abi: V, functionName: 'withdraw', args: [w.usd, owner, out] });
+    const after = await d.snapshot(FAIR);
+    near(before.navUsd - after.navUsd, Number(out) / 10 ** (w.hskIsToken0 ? w.dec1 : w.dec0), 'value left the vault');
+    near(after.vsHoldUsd, before.vsHoldUsd, 'vs hold after withdrawal');
+    near(after.vsCapitalUsd, before.vsCapitalUsd, 'vs capital after withdrawal');
+    await ownerDeposit(tx, w.vault, w.usd, out, 'USDT');
+    const back = await d.snapshot(FAIR);
+    near(back.vsHoldUsd, before.vsHoldUsd, 'a deposit is not profit (hold)');
+    near(back.vsCapitalUsd, before.vsCapitalUsd, 'a deposit is not profit (capital)');
+    // once valued, a flow keeps its price: a later mark at another price values capital the same
+    assert.ok(d.flows.record(back.counters, back.block!, FAIR, 0));
+    const later = await d.snapshot(FAIR * 1.5);
+    near(later.capitalUsd, back.capitalUsd, 'capital at the flow-time price');
+    assert.ok(Math.abs(later.holdUsd - back.holdUsd) > 1, 'hold is at today\'s price');
+    await reverts(sim('owner', 'deposit', [w.pool, 1n]), 'NotPoolToken');
   });
 
   it('owner withdraws everything', async () => {

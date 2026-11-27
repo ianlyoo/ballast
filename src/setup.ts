@@ -105,8 +105,6 @@ export interface World {
   hsk: Address; usd: Address; hskIsToken0: boolean;
   dec0: number; dec1: number; fee: number; spacing: number;
   agent: Address; owner: Address;
-  start: { amount0: string; amount1: string }; // owner's deposit (strings: JSON-safe bigints)
-  startFair: number;
 }
 
 export const tokenOrder = (a: Address, b: Address) => (BigInt(a) < BigInt(b) ? [a, b] : [b, a]) as [Address, Address];
@@ -191,12 +189,15 @@ export async function deployDemo(c: Clients, tx: Tx, o: DemoOpts): Promise<World
   const w0 = { hskIsToken0, dec0, dec1, spacing };
   const mandate = mandateFor(w0, o.fair, o.mandate);
   const vault = (await tx.deploy('owner', 'deploy BallastVault (owner = this key)', vaultArtifact(), [pool, net.positionManager, net.router, !hskIsToken0, addr.agent, mandate])).address;
-  await tx.send('owner', 'owner deposits mWHSK into the vault', { address: hsk, abi: erc20Abi, functionName: 'transfer', args: [vault, o.owner.hsk] });
-  await tx.send('owner', 'owner deposits mUSDT into the vault', { address: usd, abi: erc20Abi, functionName: 'transfer', args: [vault, o.owner.usd] });
-  return {
-    network: net.name, pool, vault, token0, token1, hsk, usd, hskIsToken0, dec0, dec1, fee, spacing, agent: addr.agent, owner,
-    start: { amount0: String(hskIsToken0 ? o.owner.hsk : o.owner.usd), amount1: String(hskIsToken0 ? o.owner.usd : o.owner.hsk) }, startFair: o.fair,
-  };
+  await ownerDeposit(tx, vault, hsk, o.owner.hsk, 'mWHSK');
+  await ownerDeposit(tx, vault, usd, o.owner.usd, 'mUSDT');
+  return { network: net.name, pool, vault, token0, token1, hsk, usd, hskIsToken0, dec0, dec1, fee, spacing, agent: addr.agent, owner };
+}
+
+/// Capital goes in through deposit(), which the vault counts (an approval of exactly the amount, used up by it).
+export async function ownerDeposit(tx: Tx, vault: Address, token: Address, amount: bigint, name: string) {
+  await tx.send('owner', `owner approves the vault for ${name}`, { address: token, abi: erc20Abi, functionName: 'approve', args: [vault, amount] });
+  await tx.send('owner', `owner deposits ${name} into the vault`, { address: vault, abi: vaultArtifact().abi, functionName: 'deposit', args: [token, amount] });
 }
 
 export const DEMO_DEFAULTS = (fair: number): DemoOpts => ({

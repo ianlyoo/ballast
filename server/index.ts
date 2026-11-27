@@ -39,7 +39,7 @@ else feed = new LiveFeed();
 const store = new SettingsStore(join(worldDir, 'settings.json'), net.chainId, w.vault);
 const saved = store.load();
 console.log(saved ? `settings restored from ${store.file}` : 'no saved settings for this vault: defaults');
-const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
+const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, flowsFile: join(worldDir, 'flows.jsonl') },
   feed, ledger, saved ?? { ...DEFAULT_SETTINGS }, tx, store);
 // chat prices band changes and status at a quote fetched for the purpose (live); a replay has only its current step
 const chat = new Chat(c, tx, desk, w, await parserFromEnv(),
@@ -89,7 +89,7 @@ async function state(session: string) {
     ...base,
     fair: s.fair, poolPrice: s.poolPrice, priceSource: q.source, priceAgeSec: Math.round(ageOf(q)), priceFresh: isFresh(q),
     priceAt: last.priceAt, navUsd: last.navUsd, principalUsd: last.principalUsd, feesUsd: last.feesUsd, gasUsd: last.gasUsd,
-    startUsd: last.startUsd, holdUsd: last.holdUsd, vsHoldUsd: last.vsHoldUsd, vsHoldPct: last.vsHoldPct, vsStartUsd: last.vsStartUsd,
+    capitalUsd: last.capitalUsd, holdUsd: last.holdUsd, vsHoldUsd: last.vsHoldUsd, vsHoldPct: last.vsHoldPct, vsCapitalUsd: last.vsCapitalUsd,
     position: pos && { lo: pos[0], hi: pos[1], inRange: s.fair >= pos[0] && s.fair <= pos[1] },
     stopBand: { lo: stopLo, hi: stopHi },
     stopped: s.stopped, paused: s.paused,

@@ -26,7 +26,7 @@ const dir = mkdtempSync(join(tmpdir(), 'ballast-journal-'));
 const journalFile = join(dir, 'journal.jsonl');
 let w: World;
 const automine = (on: boolean) => c.pub.request({ method: 'evm_setAutomine' as any, params: [on] as any });
-const deskOn = (tx: Tx) => new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
+const deskOn = (tx: Tx) => new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0 },
   new ReplayFeed(Array(10).fill({ price: FAIR })), new Ledger(join(dir, 'ledger.jsonl')), { ...DEFAULT_SETTINGS }, tx);
 
 describe('transaction journal: timeout and restart', () => {

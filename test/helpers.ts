@@ -1,15 +1,16 @@
 // Fork-test plumbing: Hardhat's well-known dev keys (public, hold nothing), time travel, revert matching.
 import assert from 'node:assert/strict';
-import { keccak256, toBytes, type Address } from 'viem';
+import { type Address } from 'viem';
 import { networkFromEnv } from '../src/config.js';
 import type { Tx } from '../src/setup.js';
-import { clients, type Clients } from '../src/wallet.js';
+import { clients, keysFromSeed, type Clients } from '../src/wallet.js';
 
 const ROLES = ['owner', 'agent', 'keeper', 'taker', 'lp'] as const;
 
-/// Test keys derived from a public label (they hold nothing anywhere real), injected as the clients' key
-/// source; the fork funds them with gas. Nothing goes through the environment.
-export const testKeys = async (r: string) => keccak256(toBytes(`ballast-fork-test:${r}`));
+/// A public test seed (its keys hold nothing anywhere real), derived exactly as the stdin seed is; injected as
+/// the clients' key source here, and fed on stdin to a script a test runs. The fork funds the keys with gas.
+export const TEST_SEED = 'ballast-fork-test';
+export const testKeys = keysFromSeed(TEST_SEED);
 
 export async function forkClients(): Promise<Clients> {
   process.env.BALLAST_NETWORK = 'fork';

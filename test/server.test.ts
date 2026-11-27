@@ -45,7 +45,7 @@ function harness(settingsFile = join(mkdtempSync(join(tmpdir(), 'ballast-set-'))
   } } as unknown as Tx;
   const store = new SettingsStore(settingsFile, 133, W.vault);
   // the real Desk (only its settings and ledger are used here; nothing reads the chain)
-  const desk = new Desk(c, { vault: W.vault, hskIsToken0: true, start: { amount0: 0n, amount1: 0n }, startFair: 0.08 }, null as never,
+  const desk = new Desk(c, { vault: W.vault, hskIsToken0: true }, null as never,
     new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-srv-')), 'l.jsonl')), store.load() ?? { ...DEFAULT_SETTINGS }, tx, store);
   const parser = new SpyParser();
   let quote: FairQuote = replayQuote(0.08);
