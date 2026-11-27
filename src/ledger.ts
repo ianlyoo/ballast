@@ -7,10 +7,20 @@ export interface Entry {
   kind: string; // hold | rebalance | exit | stopOut | chat | setup | market
   reason: string;
   noteHash?: string;
-  advisor?: { verdict: string; reason: string; model: string };
-  txs?: { label: string; hash: string; link: string }[];
-  nav?: { fair: number; navUsd: number; holdUsd: number; feesUsd: number; vsHoldPct: number };
+  txs?: { label: string; hash: string; link: string; gasWei?: string }[];
+  nav?: Pnl;
   facts?: Record<string, unknown>;
+}
+
+/// Every figure at one exchange price taken at one time (`priceAt`), gas counted once (the agent key's own).
+export interface Pnl {
+  fair: number; priceAt: number;
+  navUsd: number; // idle + position principal + uncollected fees
+  principalUsd: number; feesUsd: number; // fees: collected so far + still owed
+  startUsd: number; // the deposit, at the price when it was made
+  holdUsd: number; // the deposit's tokens, at today's price
+  gasUsd: number;
+  vsStartUsd: number; vsHoldUsd: number; vsHoldPct: number; // net of gas
 }
 
 const big = (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toString() : v);

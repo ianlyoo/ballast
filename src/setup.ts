@@ -1,25 +1,43 @@
 // Building the world the desk runs in, through the real HSKSwap contracts:
-//  - demo: two test tokens (dHSK, dUSDT), a fresh HSKSwap pool opened at a stale price, background liquidity
-//    from a separate LP, and a BallastVault funded by the owner. Used on testnet and on a local fork.
+//  - demo: a disclosed mock WHSK/USDT pair (18 and 6 decimals, WHSK as token0 like the mainnet pool), a fresh
+//    HSKSwap pool opened off the exchange price, background liquidity from a separate LP, and a BallastVault
+//    funded by the owner. Used on testnet and on a local fork.
 //  - mainnet: a BallastVault on the real HSKSwap WHSK/USDT pool (tested on a mainnet fork; the real run waits
 //    for the owner's gas card).
-import { maxUint256, parseUnits, type Abi, type Address, type Hex } from 'viem';
+import { BaseError, ContractFunctionRevertedError, getContractAddress, maxUint256, parseUnits, type Abi, type Address, type Hex } from 'viem';
 import { erc20Abi, factoryAbi, npmAbi, poolAbi, routerAbi, tokenArtifact, vaultArtifact } from './abi.js';
 import { txLink, type NetworkConfig } from './config.js';
 import type { Mandate } from './policy.js';
 import { alignTick, sqrtPriceAtTick, sqrtPriceFromPrice, tickAtPrice } from './v3math.js';
 import type { Clients, Role } from './wallet.js';
 
-export interface TxRecord { label: string; hash: Hex; link: string; gasUsed: bigint; role: Role }
+export interface TxRecord { label: string; hash: Hex; link: string; gasUsed: bigint; gasWei: bigint; role: Role; error?: string }
+
+/// The custom error a failed call reverted with (or the first line of the failure).
+export function revertName(e: unknown): string {
+  const r = e instanceof BaseError ? e.walk((x) => x instanceof ContractFunctionRevertedError) : null;
+  return (r as ContractFunctionRevertedError | null)?.data?.errorName ?? String((e as Error).message ?? e).split('\n')[0].slice(0, 120);
+}
+
+type Call = { address: Address; abi: Abi | readonly unknown[]; functionName: string; args?: readonly unknown[]; value?: bigint };
 
 export class Tx {
   log: TxRecord[] = [];
   constructor(private c: Clients, private quiet = false) {}
   get gas(): bigint { return this.log.reduce((a, r) => a + r.gasUsed, 0n); }
-  async send(role: Role, label: string, req: { address: Address; abi: Abi | readonly unknown[]; functionName: string; args?: readonly unknown[]; value?: bigint }): Promise<TxRecord> {
+  async send(role: Role, label: string, req: Call): Promise<TxRecord> {
     const w = await this.c.wallet(role);
     const hash = await w.writeContract({ ...req, args: req.args ?? [] } as any);
     return this.wait(role, label, hash);
+  }
+  /// Send a call the vault must refuse, so the refusal has its own receipt on chain (a failed transaction).
+  async refused(role: Role, label: string, req: Call): Promise<TxRecord> {
+    let error: string | null = null;
+    try { await this.c.pub.simulateContract({ ...req, args: req.args ?? [], account: await this.c.account(role) } as any); } catch (e) { error = revertName(e); }
+    if (!error) throw new Error(`${label}: expected the vault to refuse, but the call would succeed`);
+    const w = await this.c.wallet(role);
+    const hash = await w.writeContract({ ...req, args: req.args ?? [], gas: 600_000n } as any); // fixed gas: no estimate, so it is sent
+    return this.wait(role, `${label} → refused: ${error}`, hash, error);
   }
   async deploy(role: Role, label: string, art: { abi: Abi; bytecode: Hex }, args: unknown[]): Promise<{ address: Address; rec: TxRecord }> {
     const w = await this.c.wallet(role);
@@ -32,10 +50,10 @@ export class Tx {
     const w = await this.c.wallet(role);
     return this.wait(role, label, await w.sendTransaction({ to, value } as any));
   }
-  private async wait(role: Role, label: string, hash: Hex): Promise<TxRecord> {
+  private async wait(role: Role, label: string, hash: Hex, expectError?: string): Promise<TxRecord> {
     const rc = await this.c.pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
-    if (rc.status !== 'success') throw new Error(`${label} reverted: ${hash}`);
-    const rec = { label, hash, link: txLink(this.c.net, hash), gasUsed: rc.gasUsed, role };
+    if ((rc.status === 'success') !== !expectError) throw new Error(`${label}: ${rc.status} (${hash})`);
+    const rec = { label, hash, link: txLink(this.c.net, hash), gasUsed: rc.gasUsed, gasWei: rc.gasUsed * rc.effectiveGasPrice, role, ...(expectError ? { error: expectError } : {}) };
     this.log.push(rec);
     if (!this.quiet) console.log(`  ${label.padEnd(44)} ${rec.link}`);
     return rec;
@@ -74,7 +92,7 @@ export const mandateArgs = (m: Mandate) => ({ ...m });
 
 export interface DemoOpts {
   fair: number; // USDT per HSK at the start
-  staleBy: number; // pool opens at fair * (1 - staleBy): the lag the arbitrage leg closes
+  staleBy: number; // pool opens at fair * (1 - staleBy): the gap the first inventory trade closes
   owner: { hsk: bigint; usd: bigint }; // owner's deposit into the vault
   lp: { hsk: bigint; usd: bigint; widthPct: number }; // background liquidity around the stale price
   taker: { hsk: bigint; usd: bigint };
@@ -91,25 +109,32 @@ export async function deployDemo(c: Clients, tx: Tx, o: DemoOpts): Promise<World
     if (bal < o.gas[r]) await tx.pay('owner', `gas for the ${r} key`, addr[r], o.gas[r] - bal);
   }
   const art = tokenArtifact();
-  const hsk = (await tx.deploy('owner', 'deploy dHSK (demo HSK, 18 dp)', art, ['Demo HSK', 'dHSK', 18])).address;
-  const usd = (await tx.deploy('owner', 'deploy dUSDT (demo USDT, 6 dp)', art, ['Demo USDT', 'dUSDT', 6])).address;
+  // mainnet's WHSK/USDT pool has WHSK as token0; deploy in the order that gives the mock pair the same order
+  const nonce = BigInt(await c.pub.getTransactionCount({ address: owner }));
+  const whskFirst = BigInt(getContractAddress({ from: owner, nonce })) < BigInt(getContractAddress({ from: owner, nonce: nonce + 1n }));
+  const deployWhsk = () => tx.deploy('owner', 'deploy mWHSK (mock WHSK, 18 dp)', art, ['Mock WHSK (Ballast demo)', 'mWHSK', 18]);
+  const deployUsdt = () => tx.deploy('owner', 'deploy mUSDT (mock USDT, 6 dp)', art, ['Mock USDT (Ballast demo)', 'mUSDT', 6]);
+  let hsk: Address, usd: Address;
+  if (whskFirst) { hsk = (await deployWhsk()).address; usd = (await deployUsdt()).address; }
+  else { usd = (await deployUsdt()).address; hsk = (await deployWhsk()).address; }
   const [token0, token1] = tokenOrder(hsk, usd);
   const hskIsToken0 = token0 === hsk;
+  if (!hskIsToken0) throw new Error('mock pair came out in the wrong token order');
   const dec0 = hskIsToken0 ? 18 : 6, dec1 = hskIsToken0 ? 6 : 18;
   const fee = 3000, spacing = 60;
   const stale = o.fair * (1 - o.staleBy);
   const p01 = (usdPerHsk: number) => (hskIsToken0 ? usdPerHsk : 1 / usdPerHsk);
-  await tx.send('owner', 'open HSKSwap pool dHSK/dUSDT 0.3% (stale price)', { address: net.positionManager, abi: npmAbi, functionName: 'createAndInitializePoolIfNecessary', args: [token0, token1, fee, sqrtPriceFromPrice(p01(stale), dec0, dec1)] });
+  await tx.send('owner', 'open HSKSwap pool mWHSK/mUSDT 0.3% (off the exchange price)', { address: net.positionManager, abi: npmAbi, functionName: 'createAndInitializePoolIfNecessary', args: [token0, token1, fee, sqrtPriceFromPrice(p01(stale), dec0, dec1)] });
   const pool = (await c.pub.readContract({ address: net.factory, abi: factoryAbi, functionName: 'getPool', args: [token0, token1, fee] })) as Address;
   await tx.send('owner', 'raise pool TWAP memory (observations)', { address: pool, abi: poolAbi, functionName: 'increaseObservationCardinalityNext', args: [100] });
 
   const mint = (to: Address, t: Address, amt: bigint, who: string) => tx.send('owner', `mint ${who}`, { address: t, abi: erc20Abi, functionName: 'mint', args: [to, amt] });
-  await mint(addr.lp, hsk, o.lp.hsk, 'dHSK to the background LP');
-  await mint(addr.lp, usd, o.lp.usd, 'dUSDT to the background LP');
-  await mint(addr.taker, hsk, o.taker.hsk, 'dHSK to the taker');
-  await mint(addr.taker, usd, o.taker.usd, 'dUSDT to the taker');
-  await mint(owner, hsk, o.owner.hsk, 'dHSK to the owner');
-  await mint(owner, usd, o.owner.usd, 'dUSDT to the owner');
+  await mint(addr.lp, hsk, o.lp.hsk, 'mWHSK to the background LP');
+  await mint(addr.lp, usd, o.lp.usd, 'mUSDT to the background LP');
+  await mint(addr.taker, hsk, o.taker.hsk, 'mWHSK to the taker');
+  await mint(addr.taker, usd, o.taker.usd, 'mUSDT to the taker');
+  await mint(owner, hsk, o.owner.hsk, 'mWHSK to the owner');
+  await mint(owner, usd, o.owner.usd, 'mUSDT to the owner');
 
   for (const t of [hsk, usd]) {
     await tx.send('lp', 'LP approves the position manager', { address: t, abi: erc20Abi, functionName: 'approve', args: [net.positionManager, maxUint256] });
@@ -127,8 +152,8 @@ export async function deployDemo(c: Clients, tx: Tx, o: DemoOpts): Promise<World
   const w0 = { hskIsToken0, dec0, dec1, spacing };
   const mandate = mandateFor(w0, o.fair, o.mandate);
   const vault = (await tx.deploy('owner', 'deploy BallastVault (owner = this key)', vaultArtifact(), [pool, net.positionManager, net.router, !hskIsToken0, addr.agent, mandate])).address;
-  await tx.send('owner', 'owner deposits dHSK into the vault', { address: hsk, abi: erc20Abi, functionName: 'transfer', args: [vault, o.owner.hsk] });
-  await tx.send('owner', 'owner deposits dUSDT into the vault', { address: usd, abi: erc20Abi, functionName: 'transfer', args: [vault, o.owner.usd] });
+  await tx.send('owner', 'owner deposits mWHSK into the vault', { address: hsk, abi: erc20Abi, functionName: 'transfer', args: [vault, o.owner.hsk] });
+  await tx.send('owner', 'owner deposits mUSDT into the vault', { address: usd, abi: erc20Abi, functionName: 'transfer', args: [vault, o.owner.usd] });
   return {
     network: net.name, pool, vault, token0, token1, hsk, usd, hskIsToken0, dec0, dec1, fee, spacing, agent: addr.agent, owner,
     start: { amount0: String(hskIsToken0 ? o.owner.hsk : o.owner.usd), amount1: String(hskIsToken0 ? o.owner.usd : o.owner.hsk) }, startFair: o.fair,
@@ -148,7 +173,7 @@ export const DEMO_DEFAULTS = (fair: number): DemoOpts => ({
 
 // ---------------------------------------------------------------- the market around the desk (demo takers)
 
-/// The taker trades the pool to a target USDT/HSK price (what arbitrageurs do when exchanges move).
+/// The taker trades the pool to a target USDT/HSK price (what other traders do when exchanges move).
 export async function takerMoveTo(c: Clients, tx: Tx, w: World, usdPerHsk: number, label: string): Promise<TxRecord | null> {
   const slot0 = (await c.pub.readContract({ address: w.pool, abi: poolAbi, functionName: 'slot0' })) as readonly [bigint, number, ...unknown[]];
   const target = sqrtPriceFromPrice(w.hskIsToken0 ? usdPerHsk : 1 / usdPerHsk, w.dec0, w.dec1);
@@ -162,7 +187,17 @@ export async function takerMoveTo(c: Clients, tx: Tx, w: World, usdPerHsk: numbe
   }] });
 }
 
-/// Two-way flow that leaves the price where it was: buy HSK with `usd` dUSDT, then sell back what was bought.
+/// One real mainnet swap, replayed at its real size and direction (amounts as in the pool's Swap event:
+/// the positive side is what went into the pool).
+export async function takerReplay(c: Clients, tx: Tx, w: World, sw: { amount0: string; amount1: string; block: number }): Promise<TxRecord> {
+  const me = (await c.account('taker')).address;
+  const sellWhsk = BigInt(sw.amount0) > 0n; // token0 is WHSK on mainnet and in the mock pair
+  const amountIn = sellWhsk ? BigInt(sw.amount0) : BigInt(sw.amount1);
+  return tx.send('taker', `mainnet flow, block ${sw.block}: ${sellWhsk ? 'sell' : 'buy'} WHSK`, { address: c.net.router, abi: routerAbi, functionName: 'exactInputSingle', args: [{
+    tokenIn: sellWhsk ? w.hsk : w.usd, tokenOut: sellWhsk ? w.usd : w.hsk, fee: w.fee, recipient: me, amountIn, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] });
+}
+
+/// Two-way flow that leaves the price where it was: buy HSK with `usd` mUSDT, then sell back what was bought.
 export async function takerRoundTrip(c: Clients, tx: Tx, w: World, usd: bigint, label: string): Promise<TxRecord[]> {
   const me = (await c.account('taker')).address;
   const before = (await c.pub.readContract({ address: w.hsk, abi: erc20Abi, functionName: 'balanceOf', args: [me] })) as bigint;

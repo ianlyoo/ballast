@@ -1,6 +1,7 @@
 // BallastVault against the real HSKSwap V3 contracts on a fork of HSK testnet (chain 133):
-// a fresh pool through the real factory/position manager, positions minted, collected and burned by the
-// real NonfungiblePositionManager, swaps through the real SwapRouter02.
+// a fresh pool through the real factory/position manager, positions minted and collected by the real
+// NonfungiblePositionManager, swaps through the real SwapRouter02. The two-step exit and the reconciled
+// accounting are in gate1.test.ts.
 // Run: npx hardhat node (forks testnet) in one shell, then `npm test`.
 import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
@@ -9,10 +10,9 @@ import { erc20Abi, npmAbi, poolAbi, vaultArtifact } from '../src/abi.js';
 import { Desk } from '../src/desk.js';
 import { Ledger } from '../src/ledger.js';
 import { ReplayFeed } from '../src/market.js';
-import { RulesAdvisor } from '../src/advisor.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
 import { DEMO_DEFAULTS, Tx, deployDemo, takerMoveTo, takerRoundTrip, type World } from '../src/setup.js';
-import { addrOf, forkClients, revertTo, reverts, snapshot, warp } from './helpers.js';
+import { addrOf, forkClients, reverts, warp } from './helpers.js';
 
 const c = await forkClients();
 const tx = new Tx(c, true);
@@ -34,8 +34,8 @@ const usdPerHsk = async () => {
   return w.hskIsToken0 ? p : 1 / p;
 };
 function desk(path: number[]) {
-  return new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) } },
-    new ReplayFeed(path.map((price) => ({ price })), Array(30).fill(FAIR)), new Ledger('/tmp/ballast-test-ledger.jsonl'), new RulesAdvisor(), { ...DEFAULT_SETTINGS }, tx);
+  return new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
+    new ReplayFeed(path.map((price) => ({ price })), Array(30).fill(FAIR)), new Ledger('/tmp/ballast-test-ledger.jsonl'), { ...DEFAULT_SETTINGS }, tx);
 }
 
 describe('BallastVault on an HSK testnet fork', () => {
@@ -45,7 +45,9 @@ describe('BallastVault on an HSK testnet fork', () => {
     await warp(c, 120); // let the pool's TWAP cover the window
   });
 
-  it('opens the pool stale, 5% under the exchange price', async () => {
+  it('mock pair in mainnet order (WHSK token0, 18/6 decimals); pool opens 5% under the exchange price', async () => {
+    assert.equal(w.hskIsToken0, true);
+    assert.deepEqual([w.dec0, w.dec1], [18, 6]);
     const p = await usdPerHsk();
     assert.ok(Math.abs(p / (FAIR * 0.95) - 1) < 0.001, `pool ${p}`);
   });
@@ -68,13 +70,13 @@ describe('BallastVault on an HSK testnet fork', () => {
     await reverts(sim('agent', 'rebalance', [noop({ mintNew: true, tickLower: lo - 300, tickUpper: lo + 300, amount0Desired: m.maxAmount0 + 1n })]), 'AmountTooLarge');
   });
 
-  it('first tick: trades the stale pool back to fair, then quotes a range around it (real NPM mint)', async () => {
+  it('first tick: one inventory trade toward the exchange price, then a quote around it (real NPM mint)', async () => {
     const d = desk([FAIR]);
     const { action, entry } = await d.tick();
     assert.equal(action.kind, 'rebalance');
     assert.ok(action.kind === 'rebalance' && action.swap && action.mint);
     const p = await usdPerHsk();
-    assert.ok(Math.abs(p / FAIR - 1) < 0.004, `pool after arbitrage ${p}`);
+    assert.ok(Math.abs(p / FAIR - 1) < 0.004, `pool after the inventory trade ${p}`);
     const id = await read<bigint>(w.vault, V, 'tokenId');
     assert.ok(id > 0n);
     const pos = await read<any>(c.net.positionManager, npmAbi, 'positions', [id]);
@@ -125,25 +127,11 @@ describe('BallastVault on an HSK testnet fork', () => {
     await sim('agent', 'logDecision', [`0x${'11'.repeat(32)}`]);
   });
 
-  it("agent's own stop (exitToBase): only the agent; closes, sells toward USDT, stops the vault", async () => {
-    const snap = await snapshot(c);
-    await reverts(sim('keeper', 'exitToBase', [`0x${'33'.repeat(32)}`]), 'NotAgent');
-    const h = await (await c.wallet('agent')).writeContract({ address: w.vault, abi: V, functionName: 'exitToBase', args: [`0x${'33'.repeat(32)}`] } as any);
-    const rc = await c.pub.waitForTransactionReceipt({ hash: h });
-    const ev = parseEventLogs({ abi: V, logs: rc.logs, eventName: 'StoppedOut' })[0] as any;
-    assert.equal(ev.args.byBand, false);
-    assert.equal(await read<bigint>(w.vault, V, 'tokenId'), 0n);
-    assert.equal(await read<boolean>(w.vault, V, 'stopped'), true);
-    await revertTo(c, snap);
-    assert.equal(await read<boolean>(w.vault, V, 'stopped'), false);
-  });
-
   it('stop-out: refused inside the band; after a crash anyone (a keeper) can close and exit to USDT', async () => {
     await warp(c, 120);
     await reverts(sim('keeper', 'stopOut'), 'InsideStopBand');
     await takerMoveTo(c, tx, w, FAIR * 0.84, 'crash -16%');
     await warp(c, 120); // TWAP catches up, now below the -12% stop line
-    const hskBefore = await read<bigint>(w.hsk, erc20Abi, 'balanceOf', [w.vault]);
     const h = await (await c.wallet('keeper')).writeContract({ address: w.vault, abi: V, functionName: 'stopOut', args: [] } as any);
     const rc = await c.pub.waitForTransactionReceipt({ hash: h });
     assert.equal(rc.status, 'success');
@@ -151,12 +139,11 @@ describe('BallastVault on an HSK testnet fork', () => {
     assert.equal(ev.args.byBand, true);
     assert.equal(await read<boolean>(w.vault, V, 'stopped'), true);
     assert.equal(await read<bigint>(w.vault, V, 'tokenId'), 0n);
-    // it sells dHSK for dUSDT, but only down to maxSwapMove below the TWAP (the rest stays as dHSK)
+    // it sells mWHSK for mUSDT, but only down to maxSwapMove below the TWAP (the rest stays as mWHSK)
     const sw = parseEventLogs({ abi: V, logs: rc.logs, eventName: 'Swapped' })[0] as any;
     assert.ok(sw, 'a sale happened');
-    assert.equal(sw.args.zeroForOne, w.hskIsToken0, 'sold dHSK, not dUSDT');
+    assert.equal(sw.args.zeroForOne, w.hskIsToken0, 'sold mWHSK, not mUSDT');
     assert.ok(sw.args.amountOut > 0n);
-    void hskBefore;
     await reverts(sim('agent', 'logDecision', [`0x${'22'.repeat(32)}`]), 'IsStopped');
     await reverts(sim('keeper', 'stopOut'), 'NothingToSell'); // the sale already ran to its bound
   });

@@ -19,8 +19,6 @@ export async function warp(c: Clients, seconds: number) {
   await c.pub.request({ method: 'evm_increaseTime' as any, params: [seconds] as any });
   await c.pub.request({ method: 'evm_mine' as any, params: [] as any });
 }
-export const snapshot = (c: Clients) => c.pub.request({ method: 'evm_snapshot' as any, params: [] as any }) as Promise<string>;
-export const revertTo = (c: Clients, id: string) => c.pub.request({ method: 'evm_revert' as any, params: [id] as any });
 
 /// Asserts that `p` reverts with the named custom error (or a message containing it).
 export async function reverts(p: Promise<unknown>, name: string) {

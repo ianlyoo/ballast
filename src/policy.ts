@@ -1,5 +1,5 @@
 // The desk's decision rules. Pure and deterministic: same state and settings in, same action out.
-// The AI advisor (advisor.ts) may only approve, skip a non-risk move, or scale the range within the mandate.
+// No language model takes part in a decision; the model only turns chat into settings (intent.ts).
 import { alignTick, tickAtPrice } from './v3math.js';
 
 export type Risk = 'low' | 'medium' | 'high';
@@ -10,11 +10,11 @@ export interface Settings {
   intervalSec: number; // how often the desk looks (trade frequency)
   risk: Risk; // range width and size appetite
   lossLimitPct: number; // agent's own stop: exit when the position is this far behind simply holding
-  arbBufferBps: number; // extra edge required beyond the pool fee before the arbitrage leg trades
+  tradeBufferBps: number; // extra edge required beyond the pool fee before an inventory trade
   paused: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { sizePct: 60, intervalSec: 60, risk: 'medium', lossLimitPct: 3, arbBufferBps: 20, paused: false };
+export const DEFAULT_SETTINGS: Settings = { sizePct: 60, intervalSec: 60, risk: 'medium', lossLimitPct: 3, tradeBufferBps: 20, paused: false };
 
 /// Range half-width in units of the expected move over one hour: tighter = more fees, more exposure.
 export const RISK_K: Record<Risk, number> = { low: 4, medium: 2.5, high: 1.5 };
@@ -41,11 +41,14 @@ export interface DeskState {
   mandate: Mandate;
   stopped: boolean; paused: boolean;
   secondsSinceRebalance: number;
+  gasLeftWei: bigint; // the agent key's native balance
+  gasReserveWei: bigint; // kept back so the exit can always be paid for
+  riskUsd: number; // idle risk token in the vault, valued at fair (what an exit still has to sell)
 }
 
 export type Action =
   | { kind: 'hold'; reason: string; facts: Record<string, unknown> }
-  | { kind: 'exit'; reason: string; facts: Record<string, unknown> }
+  | { kind: 'exit'; reason: string; facts: Record<string, unknown>; pull: boolean } // pull = close the position and stop first
   | {
       kind: 'rebalance'; reason: string; facts: Record<string, unknown>;
       close: boolean;
@@ -83,16 +86,24 @@ export function decide(s: DeskState, settings: Settings): Action {
     position: s.position ? { tickLower: s.position.tickLower, tickUpper: s.position.tickUpper } : null,
   };
 
-  if (s.stopped) return { kind: 'hold', reason: 'Vault is stopped out; only the owner can resume it.', facts };
   if (s.paused || settings.paused) return { kind: 'hold', reason: 'Paused by the owner.', facts };
+  if (s.stopped) {
+    if (!s.position && s.riskUsd >= 0.01)
+      return { kind: 'exit', pull: false, reason: `Stopped; ${s.riskUsd.toFixed(2)} USDT of inventory left to sell, within the TWAP bound.`, facts };
+    return { kind: 'hold', reason: 'Vault is stopped; only the owner can resume it.', facts };
+  }
 
-  // 1. Risk first, and never waits for the AI: behind holding by more than the user's limit -> exit.
+  // 1. Risk first: behind holding by more than the user's limit -> pull liquidity, then sell to USDT.
   if (s.position && s.lossVsHoldPct > settings.lossLimitPct)
-    return { kind: 'exit', reason: `Position is ${s.lossVsHoldPct.toFixed(2)}% behind holding, past the ${settings.lossLimitPct}% loss limit.`, facts };
+    return { kind: 'exit', pull: true, reason: `Position is ${s.lossVsHoldPct.toFixed(2)}% behind holding, past the ${settings.lossLimitPct}% loss limit.`, facts };
   // fair price already beyond the on-chain stop band: leave before the TWAP gets there
   const fairInBand = fairTick >= s.mandate.stopLower && fairTick <= s.mandate.stopUpper;
-  if (!fairInBand && (s.position || s.bal0 > 0n || s.bal1 > 0n))
-    return { kind: 'exit', reason: 'Exchange price is outside the owner\'s stop band.', facts };
+  if (!fairInBand) return s.position || s.riskUsd >= 0.01
+    ? { kind: 'exit', pull: true, reason: 'Exchange price is outside the owner\'s stop band.', facts }
+    : { kind: 'hold', reason: 'Exchange price is outside the owner\'s stop band; staying in USDT, not quoting.', facts };
+  // gas budget: below the reserve the desk stops quoting, so the exit above can always be paid for
+  if (s.gasLeftWei < s.gasReserveWei)
+    return { kind: 'hold', reason: `Gas budget: ${(Number(s.gasLeftWei) / 1e18).toFixed(4)} HSK left, below the ${(Number(s.gasReserveWei) / 1e18).toFixed(4)} HSK kept for an exit; not re-quoting.`, facts };
 
   if (s.secondsSinceRebalance < Math.max(s.mandate.minInterval, settings.intervalSec))
     return { kind: 'hold', reason: 'Waiting: inside the trade-frequency limit.', facts };
@@ -102,9 +113,10 @@ export function decide(s: DeskState, settings: Settings): Action {
   const size = BigInt(Math.round(settings.sizePct * 100));
   const range = rangeFor(s, settings);
 
-  // 2. Arbitrage leg: the pool lags the exchanges by more than the fee plus a buffer -> trade it back to fair.
+  // 2. Inventory trade: the pool is off the exchange price by more than the fee plus a buffer -> one bounded
+  //    swap toward the exchange price (paying the pool fee), then re-quote. Inside fee + buffer -> wait.
   let swap: null | { zeroForOne: boolean; amountIn: bigint; limitTick: number } = null;
-  const edgeBps = s.feeBps + settings.arbBufferBps;
+  const edgeBps = s.feeBps + settings.tradeBufferBps;
   if (Math.abs(gapBps) > edgeBps) {
     // pool tick must move to fairTick; moving up means buying token0 with token1 (oneForZero)
     const up = fairTick > s.spotTick;
@@ -120,7 +132,10 @@ export function decide(s: DeskState, settings: Settings): Action {
     || fairTick < s.position.tickLower || fairTick > s.position.tickUpper
     || Math.abs(fairTick - (s.position.tickLower + s.position.tickUpper) / 2) > range.halfWidth / 2;
 
-  if (!swap && !needsRecentre) return { kind: 'hold', reason: 'In range and centred near fair price; earning fees.', facts: { ...facts, gapBps } };
+  if (!swap && !needsRecentre) {
+    const wait = `Pool is ${Math.abs(gapBps)} bps ${gapBps >= 0 ? 'below' : 'above'} exchanges, inside the ${edgeBps} bps fee + buffer: no trade.`;
+    return { kind: 'hold', reason: `${wait} Range still centred on the exchange price; the quote stands.`, facts: { ...facts, edgeBps } };
+  }
 
   let total0 = s.bal0 + (s.position?.amount0 ?? 0n) + (s.position?.fees0 ?? 0n);
   let total1 = s.bal1 + (s.position?.amount1 ?? 0n) + (s.position?.fees1 ?? 0n);
@@ -136,8 +151,8 @@ export function decide(s: DeskState, settings: Settings): Action {
     amount1: min((total1 * size) / 10000n, s.mandate.maxAmount1),
   };
   const why = [
-    swap ? `Pool is ${Math.abs(gapBps)} bps ${gapBps > 0 ? 'below' : 'above'} exchanges (> ${edgeBps} bps fee+buffer): trading it back to fair.` : null,
-    !s.position ? 'No position: quoting liquidity around fair price.' : needsRecentre ? 'Fair price moved away from the range centre: re-centring.' : 'Re-quoting after the arbitrage leg.',
+    swap ? `Pool is ${Math.abs(gapBps)} bps ${gapBps > 0 ? 'below' : 'above'} exchanges, past the ${edgeBps} bps fee + buffer: one inventory trade toward the exchange price.` : null,
+    !s.position ? 'No position: quoting liquidity around the exchange price.' : needsRecentre ? 'Exchange price moved away from the range centre: re-centring.' : 'Re-quoting after the inventory trade.',
   ].filter(Boolean).join(' ');
-  return { kind: 'rebalance', reason: why, facts: { ...facts, range }, close: !!s.position, swap, mint };
+  return { kind: 'rebalance', reason: why, facts: { ...facts, edgeBps, range }, close: !!s.position, swap, mint };
 }

@@ -1,4 +1,0 @@
-{
- "66f6505cdbf049f644c6910ff927ea65": "{\"verdict\": \"approve\", \"reason\": \"The pool price is 500 bps below fair value, and the proposed arbitrage trade captures this discrepancy before quoting liquidity around the fair price of 0.08056.\"}",
- "cf518bacedcfa69a4caf0c24215141b9": "{\"verdict\": \"approve\", \"reason\": \"The fair price and pool price are closely aligned at 0.0762, and no arbitrage swap is required before re-centring the liquidity.\"}"
-}

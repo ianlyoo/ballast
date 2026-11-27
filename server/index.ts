@@ -3,16 +3,15 @@
 // testnet owner key so the owner can confirm on-chain changes from the chat (a real deployment would ask
 // the owner's own wallet to sign instead).
 //   company secret feed token-hsk-testnet-deployer mac-mini-gemini-api-free -- \
-//     env BALLAST_NETWORK=testnet STDIN_SECRETS=seed,gemini ADVISOR=gemini WORLD=runs/testnet-1 npx tsx server/index.ts
+//     env BALLAST_NETWORK=testnet STDIN_SECRETS=seed,gemini INTENT_MODEL=gemini WORLD=runs/testnet-2 npx tsx server/index.ts
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { vaultArtifact } from '../src/abi.js';
-import { advisorFromEnv } from '../src/advisor.js';
 import { Chat } from '../src/chat.js';
 import { addressLink, networkFromEnv } from '../src/config.js';
 import { Desk, type Snapshot } from '../src/desk.js';
+import { parserFromEnv } from '../src/intent.js';
 import { Ledger } from '../src/ledger.js';
 import { LiveFeed, ReplayFeed, type FairFeed } from '../src/market.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
@@ -20,7 +19,7 @@ import { Tx, type World } from '../src/setup.js';
 import { clients } from '../src/wallet.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const worldDir = process.env.WORLD ?? 'runs/testnet-1';
+const worldDir = process.env.WORLD ?? 'runs/testnet-2';
 const w: World = JSON.parse(readFileSync(join(worldDir, 'world.json'), 'utf8'));
 const net = networkFromEnv();
 const c = clients(net);
@@ -29,10 +28,9 @@ const ledger = new Ledger(process.env.LEDGER ?? join(worldDir, 'desk-ledger.json
 let feed: FairFeed;
 if (process.env.PATH_FILE) feed = ReplayFeed.fromFile(process.env.PATH_FILE);
 else { const f = new LiveFeed(); await f.seedHistory(); feed = f; }
-const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) } },
-  feed, ledger, await advisorFromEnv(), { ...DEFAULT_SETTINGS }, tx);
-const chat = new Chat(c, tx, desk, w);
-const V = vaultArtifact().abi;
+const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
+  feed, ledger, { ...DEFAULT_SETTINGS }, tx);
+const chat = new Chat(c, tx, desk, w, await parserFromEnv());
 
 let fair = w.startFair;
 let last: Snapshot | null = null;
@@ -53,8 +51,10 @@ async function loop() {
       console.log(`[tick] ${r.action.kind}: ${r.entry.reason}`);
     });
   } catch (e) {
-    ledger.add({ kind: 'error', reason: (e as Error).message.slice(0, 300) });
-    console.error('[tick] error', (e as Error).message.slice(0, 300));
+    const err = e as { shortMessage?: string; details?: string; message: string };
+    const reason = ([err.shortMessage, err.details].filter(Boolean).join(' — ') || err.message).slice(0, 400);
+    ledger.add({ kind: 'error', reason });
+    console.error('[tick] error', reason);
   }
   setTimeout(loop, desk.settings.intervalSec * 1000);
 }
@@ -75,10 +75,11 @@ async function state() {
     links: { vault: addressLink(net, w.vault), pool: addressLink(net, w.pool), explorer: net.explorer },
     vault: w.vault, pool: w.pool, agent: w.agent,
     fair: s.fair, poolPrice: s.poolPrice,
-    navUsd: last.navUsd, holdUsd: last.holdUsd, vsHoldPct: last.vsHoldPct, feesUsd: last.feesUsd,
+    priceAt: last.priceAt, navUsd: last.navUsd, principalUsd: last.principalUsd, feesUsd: last.feesUsd, gasUsd: last.gasUsd,
+    startUsd: last.startUsd, holdUsd: last.holdUsd, vsHoldUsd: last.vsHoldUsd, vsHoldPct: last.vsHoldPct, vsStartUsd: last.vsStartUsd,
     position: pos && { lo: pos[0], hi: pos[1], inRange: s.fair >= pos[0] && s.fair <= pos[1] },
     stopBand: { lo: stopLo, hi: stopHi },
-    stopped: s.stopped, paused: s.paused, settings: desk.settings, advisor: desk.advisor.model,
+    stopped: s.stopped, paused: s.paused, settings: desk.settings, chatModel: chat.parser.model,
     mandate: { minIntervalSec: m.minInterval, twapWindowSec: m.twapWindow, maxSpotTwapGapTicks: m.maxSpotTwapGap, maxSwapMoveTicks: m.maxSwapMove },
     pending,
     log: ledger.all().slice(-60).reverse(),
@@ -122,4 +123,3 @@ createServer(async (req, res) => {
   console.log(`Ballast desk on ${net.name}: http://127.0.0.1:${process.env.PORT ?? 8787}  vault ${w.vault}`);
   if (process.env.NO_LOOP !== '1') loop();
 });
-void V;

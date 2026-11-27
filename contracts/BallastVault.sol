@@ -8,10 +8,11 @@ import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {IHSKSwapPool, IHSKSwapPositionManager, IHSKSwapRouter} from "./interfaces/IHSKSwap.sol";
 
 /// @title BallastVault
-/// @notice Holds one owner's funds for one HSKSwap V3 pool. An AI agent key may provide concentrated
-/// liquidity, move the pool toward fair price (the arbitrage leg) and exit to the base asset, but only
-/// inside the owner's mandate. The agent can never withdraw. Anyone may trigger the stop-loss once the
-/// pool's TWAP leaves the owner's stop band, so the stop does not depend on the agent being online.
+/// @notice Holds one owner's funds for one HSKSwap V3 pool. An agent key may quote concentrated liquidity,
+/// make a bounded inventory trade toward the exchange price, pull its liquidity and sell to the base asset,
+/// but only inside the owner's mandate. The agent can never withdraw. Once the pool's TWAP leaves the
+/// owner's stop band, anyone may call the stop-out, so it does not depend on the agent being online.
+/// Every exit leaves the vault stopped: nothing reopens until the owner resumes.
 contract BallastVault is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -61,7 +62,7 @@ contract BallastVault is ReentrancyGuard {
     uint256 public tokenId; // current position, 0 if none
     uint64 public lastRebalance;
     bool public paused; // owner's kill switch: the agent can do nothing
-    bool public stopped; // set by a stop-out or exit; only the owner resumes
+    bool public stopped; // set when liquidity is pulled to exit; only the owner resumes
 
     uint256 public feesEarned0;
     uint256 public feesEarned1;
@@ -92,13 +93,22 @@ contract BallastVault is ReentrancyGuard {
     error BadMandate();
     error PositionOpen();
     error NothingToSell();
+    error NotStopped();
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
         _;
     }
 
+    /// the agent, while not paused (exit steps stay allowed after a stop)
     modifier onlyAgent() {
+        if (msg.sender != agent) revert NotAgent();
+        if (paused) revert IsPaused();
+        _;
+    }
+
+    /// the agent, while not paused and not stopped (anything that quotes or trades for inventory)
+    modifier onlyActiveAgent() {
         if (msg.sender != agent) revert NotAgent();
         if (paused) revert IsPaused();
         if (stopped) revert IsStopped();
@@ -165,12 +175,13 @@ contract BallastVault is ReentrancyGuard {
     // ------------------------------------------------------------------ agent
 
     /// Record a decision that needed no trade (a "hold"), so every decision has an on-chain receipt.
-    function logDecision(bytes32 noteHash) external onlyAgent {
+    function logDecision(bytes32 noteHash) external onlyActiveAgent {
         emit Decision(noteHash);
     }
 
-    /// One agent move: optionally close the position, optionally swap toward fair price, optionally re-open.
-    function rebalance(RebalanceParams calldata p) external onlyAgent nonReentrant {
+    /// One agent move: optionally close the position, optionally make an inventory trade toward the
+    /// exchange price, optionally re-open.
+    function rebalance(RebalanceParams calldata p) external onlyActiveAgent nonReentrant {
         Mandate memory m = mandate;
         if (block.timestamp < uint256(lastRebalance) + m.minInterval) revert TooSoon();
         int24 twap = twapTick();
@@ -198,26 +209,39 @@ contract BallastVault is ReentrancyGuard {
         emit Decision(p.noteHash);
     }
 
-    /// The agent's own stop-loss (for example a loss against holding): close and convert to the base asset.
-    function exitToBase(bytes32 noteHash) external onlyAgent nonReentrant {
+    /// Exit, step 1: pull all liquidity (principal and fees come back, reported apart) and stop the vault,
+    /// so nothing reopens until the owner resumes. Used by the agent's own loss limit.
+    function pullLiquidity(bytes32 noteHash) external onlyAgent nonReentrant {
         int24 twap = twapTick();
-        _exit(twap);
+        _closePosition();
+        stopped = true;
         emit StoppedOut(msg.sender, twap, false, noteHash);
+    }
+
+    /// Exit, step 2 (after a pull): sell the risk token for the base asset, never further than
+    /// maxSwapMove past the TWAP. On a thin pool it sells in stages; a call that would sell nothing reverts.
+    function exitSwap(bytes32 noteHash) external onlyAgent nonReentrant {
+        if (!stopped) revert NotStopped();
+        if (tokenId != 0) revert PositionOpen();
+        if (_sellToBase(twapTick()) == 0) revert NothingToSell();
+        emit Decision(noteHash);
     }
 
     // ------------------------------------------------------------------ anyone
 
-    /// The trustless stop-loss: once the TWAP is outside the owner's stop band, anyone may close the
-    /// position and convert it to the base asset. Each sale is bounded by maxSwapMove from the TWAP, so on a
-    /// thin pool one call may sell only part; while the TWAP stays outside the band, anyone may call again
-    /// to sell the rest in stages. A call that would sell nothing more reverts.
+    /// The band stop: once the TWAP is outside the owner's stop band, anyone may pull the liquidity and
+    /// sell to the base asset (the same two steps as the agent's exit, in one call). Each sale is bounded
+    /// by maxSwapMove from the TWAP, so on a thin pool one call may sell only part; while the TWAP stays
+    /// outside the band, anyone may call again to sell the rest in stages. A call that changes nothing reverts.
     function stopOut() external nonReentrant {
         Mandate memory m = mandate;
         int24 twap = twapTick();
         if (twap >= m.stopLower && twap <= m.stopUpper) revert InsideStopBand(twap);
-        bool wasStopped = stopped;
-        uint256 sold = _exit(twap);
-        if (wasStopped && sold == 0) revert NothingToSell();
+        bool pulled = tokenId != 0 || !stopped;
+        _closePosition();
+        stopped = true;
+        uint256 sold = _sellToBase(twap);
+        if (!pulled && sold == 0) revert NothingToSell();
         emit StoppedOut(msg.sender, twap, true, bytes32(0));
     }
 
@@ -291,15 +315,14 @@ contract BallastVault is ReentrancyGuard {
                 IHSKSwapPositionManager.CollectParams(id, address(this), type(uint128).max, type(uint128).max)
             );
         }
-        positionManager.burn(id);
+        // the emptied position NFT stays with the vault as the record of this quote (it is not burned)
         tokenId = 0;
         feesEarned0 += f0;
         feesEarned1 += f1;
         emit PositionClosed(id, p0, p1, f0, f1);
     }
 
-    function _exit(int24 twap) internal returns (uint256 sold) {
-        _closePosition();
+    function _sellToBase(int24 twap) internal returns (uint256 sold) {
         Mandate memory m = mandate;
         // sell everything that is not the base asset, but never further than maxSwapMove past the TWAP
         bool zeroForOne = !baseIsToken0; // selling token0 when the base is token1
@@ -310,15 +333,15 @@ contract BallastVault is ReentrancyGuard {
         (uint160 spotSqrt,,,,,,) = pool.slot0();
         uint160 limitSqrt = TickMath.getSqrtPriceAtTick(_clampTick(limit));
         bool room = zeroForOne ? limitSqrt < spotSqrt : limitSqrt > spotSqrt;
-        if (amountIn > 0 && room) {
-            _swap(zeroForOne, amountIn, limit, 0);
-            sold = amountIn - IERC20(zeroForOne ? token0 : token1).balanceOf(address(this));
-        }
-        stopped = true;
+        if (amountIn > 0 && room) sold = _swap(zeroForOne, amountIn, limit, 0);
     }
 
-    function _swap(bool zeroForOne, uint256 amountIn, int24 limitTick, uint256 minOut) internal {
+    /// With a price limit the router may stop early and take less than amountIn: the event and the
+    /// return value are what actually left the vault, measured from its balance.
+    function _swap(bool zeroForOne, uint256 amountIn, int24 limitTick, uint256 minOut) internal returns (uint256 spent) {
         uint160 limit = TickMath.getSqrtPriceAtTick(_clampTick(limitTick));
+        IERC20 tokenIn = IERC20(zeroForOne ? token0 : token1);
+        uint256 before = tokenIn.balanceOf(address(this));
         uint256 out = router.exactInputSingle(
             IHSKSwapRouter.ExactInputSingleParams({
                 tokenIn: zeroForOne ? token0 : token1,
@@ -330,7 +353,8 @@ contract BallastVault is ReentrancyGuard {
                 sqrtPriceLimitX96: limit
             })
         );
-        emit Swapped(zeroForOne, amountIn, out, limitTick);
+        spent = before - tokenIn.balanceOf(address(this));
+        emit Swapped(zeroForOne, spent, out, limitTick);
     }
 
     function _clampTick(int24 t) internal pure returns (int24) {

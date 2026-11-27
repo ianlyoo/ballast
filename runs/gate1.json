@@ -1,0 +1,84 @@
+{
+ "gate": "Gate 1 (verdict 2026-11-27): reconciled exit on a pinned fork through the testnet position manager",
+ "ranAt": "2026-11-27T04:49:12.882Z",
+ "fork": {
+  "chainId": 133,
+  "block": 36282525,
+  "url": "https://testnet.hsk.xyz"
+ },
+ "positionManager": "0x73dEc6bfa6751509b08480bd97f54b874E3b20e8",
+ "router": "0xa6914E66690c6794244B5f66a09eAEbf66254237",
+ "vault": "0x8c9af2ae4767867b5bf9180013b408a2768904d8",
+ "pool": "0x116657AE25f5b6C17d11998eD254c500BD686b70",
+ "replay": "FORK_BLOCK=36282525 npx hardhat node --port 8545 & RPC_URL=http://127.0.0.1:8545 npx tsx --test test/gate1.test.ts",
+ "fill": {
+  "mainnetBlock": 30677124,
+  "mainnetTx": "https://hashkey.blockscout.com/tx/0x874f0d5784dc4856ad376aba7c92270ea3dbae228e04b6b252d371e1816f55c9",
+  "usdtIn": 14.999421
+ },
+ "pull": {
+  "tx": "0xcb573cf6e76204856df9fa5b9fed0bbff39870a59cedd8bf75e3da2c5a853246",
+  "principal0": "6932649847226329260698",
+  "principal1": "394866159",
+  "fees0": "0",
+  "fees1": "32697"
+ },
+ "exitSwap": {
+  "tx": "0x2630e38136292ba8165a04777e48d7b504526639a89bd70de82cdb743e8450b0",
+  "whskIn": "15291904077129403545307",
+  "usdtOut": "1172088092"
+ },
+ "reconciliation": {
+  "deposits": [
+   "20000000000000000000000",
+   "1600000000"
+  ],
+  "minted": [
+   "7068464014423172723565",
+   "384000000"
+  ],
+  "principal": [
+   "6932649847226329260698",
+   "394866159"
+  ],
+  "fees": [
+   "0",
+   "32697"
+  ],
+  "swappedIn": [
+   "15291904077129403545307",
+   "757791993"
+  ],
+  "swappedOut": [
+   "9689527351232246814944",
+   "1172088092"
+  ],
+  "transfersIn": [
+   "36622177198458576075642",
+   "3166986948"
+  ],
+  "transfersOut": [
+   "22360368091552576268872",
+   "1141791993"
+  ],
+  "held": [
+   "14261809106905999806770",
+   "2025194955"
+  ]
+ },
+ "riskLeft": {
+  "whsk": "14261809106905999806770",
+  "usd": 1140.94472855248
+ },
+ "pnl": {
+  "fair": 0.08,
+  "navUsd": 3166.13968355248,
+  "principalUsd": 3166.10698655248,
+  "feesUsd": 0.032697,
+  "gasUsd": 0.00005198085911275248,
+  "startUsd": 3200,
+  "holdUsd": 3200,
+  "vsHoldUsd": -33.86036842837893,
+  "vsStartUsd": -33.86036842837893
+ }
+}

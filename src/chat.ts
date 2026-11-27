@@ -1,10 +1,10 @@
-// The conversational desk. Words become a typed intent (advisor.parseChat); the desk checks it against the
+// The conversational desk. Words become a typed intent (intent.ts: a language model, or rules); the desk checks it against the
 // mandate and either applies it (off-chain settings) or prepares an on-chain change that waits for the
 // owner's explicit confirmation (stop band, pause, withdraw).
 import type { Address } from 'viem';
 import { erc20Abi, vaultArtifact } from './abi.js';
 import type { Desk } from './desk.js';
-import type { Intent } from './advisor.js';
+import type { Intent, IntentParser } from './intent.js';
 import type { Mandate } from './policy.js';
 import { tickForUsdPrice } from './policy.js';
 import type { Tx, TxRecord, World } from './setup.js';
@@ -19,14 +19,14 @@ export class Chat {
   private pending: Pending | null = null;
   private seq = 0;
   private V = vaultArtifact().abi;
-  constructor(private c: Clients, private tx: Tx, private desk: Desk, private w: World) {}
+  constructor(private c: Clients, private tx: Tx, private desk: Desk, private w: World, public parser: IntentParser) {}
 
   private ownerSend(label: string, functionName: string, args: unknown[]) {
     return this.tx.send('owner', label, { address: this.w.vault, abi: this.V, functionName, args });
   }
 
   async handle(text: string, fair: number): Promise<ChatReply> {
-    const parsed = await this.desk.advisor.parseChat(text);
+    const parsed = await this.parser.parseChat(text);
     const r = await this.respond(parsed.intent, fair);
     this.desk.ledger.add({ kind: 'chat', reason: `user: ${text}`, facts: { intent: parsed.intent, parsedBy: parsed.by, parseNote: parsed.note, reply: r.reply, pending: r.pending?.summary } });
     return { ...r, parsedBy: parsed.by };
@@ -68,20 +68,26 @@ export class Chat {
         }
         return out;
       });
-      case 'assets': return { intent, reply: `This vault is bound on chain to one pool (dHSK/dUSDT 0.3%, ${this.w.pool}). Another pair means another vault: \`npm run deploy\` with that pool. ${intent.pair} is not switched.` };
+      case 'assets': return { intent, reply: `This vault is bound on chain to one pool (mock WHSK/USDT 0.3%, ${this.w.pool}). Another pair means another vault: \`npm run deploy\` with that pool. ${intent.pair} is not switched.` };
       case 'explain': {
         const last = [...this.desk.ledger.all()].reverse().find((e) => ['rebalance', 'hold', 'exit', 'stopOut'].includes(e.kind));
-        return { intent, reply: last ? `Last decision (${last.kind}): ${last.reason}${last.advisor && last.advisor.model !== 'none' ? ` AI review: ${last.advisor.verdict} — ${last.advisor.reason}` : ''}` : 'No decision yet.' };
+        return { intent, reply: last ? `Last decision (${last.kind}, ${last.t.slice(11, 19)} UTC): ${last.reason}${last.txs?.length ? ` Receipts: ${last.txs.map((t) => t.link).join(' ')}` : ''}` : 'No decision yet.' };
       }
       case 'status': {
         const snap = await this.desk.snapshot(fair, this.desk.feed.sigma1m());
+        const st = snap.state, d0 = 10 ** st.dec0, d1 = 10 ** st.dec1;
+        const hsk = (x0: bigint, x1: bigint) => (this.w.hskIsToken0 ? Number(x0) / d0 : Number(x1) / d1);
+        const usdt = (x0: bigint, x1: bigint) => (this.w.hskIsToken0 ? Number(x1) / d1 : Number(x0) / d0);
+        const inv0 = st.bal0 + (st.position?.amount0 ?? 0n), inv1 = st.bal1 + (st.position?.amount1 ?? 0n);
+        const usd = (x: number) => `${x < 0 ? '−' : ''}$${Math.abs(x).toFixed(2)}`;
         const p = snap.state.position;
         const lo = p ? 1.0001 ** p.tickLower * 10 ** (this.w.dec0 - this.w.dec1) : 0, hi = p ? 1.0001 ** p.tickUpper * 10 ** (this.w.dec0 - this.w.dec1) : 0;
         const [a, b] = this.w.hskIsToken0 ? [lo, hi] : [1 / hi, 1 / lo];
         const inRange = p ? fair >= a && fair <= b : false;
         return { intent, reply: [
           p ? `Position: ${a.toFixed(5)}–${b.toFixed(5)} USDT/HSK, ${inRange ? 'in range, earning fees' : 'OUT of range'}.` : 'No open position.',
-          `Value $${snap.navUsd.toFixed(2)} vs $${snap.holdUsd.toFixed(2)} if you had just held (${pct(snap.vsHoldPct)}); fees earned $${snap.feesUsd.toFixed(2)}.`,
+          `Inventory ${hsk(inv0, inv1).toFixed(1)} WHSK + ${usdt(inv0, inv1).toFixed(2)} USDT. At ${fair.toFixed(5)} (${new Date(snap.priceAt * 1000).toISOString().slice(11, 19)} UTC): principal ${usd(snap.principalUsd)}, fees ${usd(snap.feesUsd)}, agent gas ${usd(snap.gasUsd)}.`,
+          `Against holding the deposit: ${usd(snap.vsHoldUsd)} (${pct(snap.vsHoldPct)}). Against the start value ${usd(snap.startUsd)}: ${usd(snap.vsStartUsd)}.`,
           `Settings: size ${s.sizePct}%, every ${s.intervalSec}s, risk ${s.risk}, loss limit ${s.lossLimitPct}%.${snap.state.stopped ? ' Vault is STOPPED.' : snap.state.paused ? ' Vault is PAUSED.' : ''}`,
         ].join(' ') };
       }

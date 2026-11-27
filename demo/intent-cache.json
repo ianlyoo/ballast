@@ -1,0 +1,5 @@
+{
+ "24fd34ebb43f8efb838d83506dfd7954": "{\n  \"kind\": \"stopBand\",\n  \"lowerPct\": 8,\n  \"upperPct\": 25\n}",
+ "9c30329f8c8fab017960b2fc853ad954": "{\"kind\":\"status\"}",
+ "fc14ffbad0b0dbdce20dcb3b777f4a2a": "{\n  \"kind\": \"settings\",\n  \"changes\": {\n    \"lossLimitPct\": 1\n  }\n}"
+}

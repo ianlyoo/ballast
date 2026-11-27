@@ -1,26 +1,31 @@
-// One desk tick: read the vault and the market, decide, let the AI advisor review, execute, record.
+// One desk tick: read the vault and the market, decide (policy.ts, deterministic), execute, record.
 import { keccak256, toBytes, type Address, type Hex } from 'viem';
 import { erc20Abi, npmAbi, poolAbi, vaultArtifact } from './abi.js';
-import { txLink, type NetworkConfig } from './config.js';
-import { Ledger } from './ledger.js';
+import { type NetworkConfig } from './config.js';
+import { Ledger, type Pnl } from './ledger.js';
 import type { FairFeed } from './market.js';
-import { decide, rangeFor, type Action, type DeskState, type Mandate, type Settings } from './policy.js';
+import { decide, type Action, type DeskState, type Mandate, type Settings } from './policy.js';
 import { amountsForLiquidity, priceFromSqrt, sqrtPriceAtTick } from './v3math.js';
 import type { Clients } from './wallet.js';
-import type { Advisor } from './advisor.js';
-import type { Tx } from './setup.js';
+import { revertName, type Tx } from './setup.js';
 
 export interface DeskConfig {
   vault: Address;
   hskIsToken0: boolean;
   start: { amount0: bigint; amount1: bigint }; // what the owner deposited: the "just hold" benchmark
+  startFair: number; // the exchange price when it was deposited: the "start" benchmark
 }
 
-export interface Snapshot { state: DeskState; navUsd: number; holdUsd: number; feesUsd: number; vsHoldPct: number; tokenId: bigint }
+/// Gas an exit takes at most (pull + one sale), with room: the desk keeps this much in reserve.
+export const EXIT_GAS_UNITS = 1_200_000n;
+
+export interface Snapshot extends Pnl { state: DeskState; tokenId: bigint }
+
+const DESK_KINDS = new Set(['hold', 'rebalance', 'exit']);
 
 export class Desk {
   private vaultAbi = vaultArtifact().abi;
-  constructor(private c: Clients, public cfg: DeskConfig, public feed: FairFeed, public ledger: Ledger, public advisor: Advisor, public settings: Settings, private tx: Tx) {}
+  constructor(private c: Clients, public cfg: DeskConfig, public feed: FairFeed, public ledger: Ledger, public settings: Settings, private tx: Tx) {}
 
   get net(): NetworkConfig { return this.c.net; }
 
@@ -28,7 +33,14 @@ export class Desk {
     return (await this.c.pub.readContract({ address, abi, functionName, args })) as T;
   }
 
-  async snapshot(fair: number, sigma1m: number): Promise<Snapshot> {
+  /// The agent's gas so far, from the desk's own ledger (each tx once).
+  private gasWeiSpent(): bigint {
+    let g = 0n;
+    for (const e of this.ledger.all()) if (DESK_KINDS.has(e.kind)) for (const t of e.txs ?? []) g += BigInt(t.gasWei ?? 0);
+    return g;
+  }
+
+  async snapshot(fair: number, sigma1m: number, priceAt = Math.floor(Date.now() / 1000)): Promise<Snapshot> {
     const v = this.cfg.vault;
     const [pool, npm, token0, token1, tokenId, stopped, paused, last] = await Promise.all([
       this.read<Address>(v, this.vaultAbi, 'pool'), this.read<Address>(v, this.vaultAbi, 'positionManager'),
@@ -42,15 +54,16 @@ export class Desk {
       minWidth: m.minWidth, maxWidth: m.maxWidth, maxSpotTwapGap: m.maxSpotTwapGap, maxSwapMove: m.maxSwapMove,
       stopLower: m.stopLower, stopUpper: m.stopUpper, minInterval: m.minInterval, twapWindow: m.twapWindow,
     };
-    const [slot0, twapTick, dec0, dec1, spacing, fee, bal0, bal1, block] = await Promise.all([
+    const agent = (await this.c.account('agent')).address;
+    const [slot0, twapTick, dec0, dec1, spacing, fee, bal0, bal1, block, gasLeftWei, gasPrice, earned0, earned1] = await Promise.all([
       this.read<any>(pool, poolAbi, 'slot0'), this.read<number>(v, this.vaultAbi, 'twapTick'),
       this.read<number>(token0, erc20Abi, 'decimals'), this.read<number>(token1, erc20Abi, 'decimals'),
       this.read<number>(pool, poolAbi, 'tickSpacing'), this.read<number>(pool, poolAbi, 'fee'),
       this.read<bigint>(token0, erc20Abi, 'balanceOf', [v]), this.read<bigint>(token1, erc20Abi, 'balanceOf', [v]),
-      this.c.pub.getBlock(),
+      this.c.pub.getBlock(), this.c.pub.getBalance({ address: agent }), this.c.pub.getGasPrice(),
+      this.read<bigint>(v, this.vaultAbi, 'feesEarned0'), this.read<bigint>(v, this.vaultAbi, 'feesEarned1'),
     ]);
     const sqrtP: bigint = slot0[0];
-    const spotTick: number = slot0[1];
     const p01 = priceFromSqrt(sqrtP, dec0, dec1); // token1 per token0
     const poolPrice = this.cfg.hskIsToken0 ? p01 : 1 / p01;
 
@@ -63,63 +76,80 @@ export class Desk {
         args: [{ tokenId, recipient: v, amount0Max: 2n ** 128n - 1n, amount1Max: 2n ** 128n - 1n }] });
       position = { tickLower: pos[5], tickUpper: pos[6], amount0: a0, amount1: a1, fees0: result[0], fees1: result[1], liquidity: pos[7] };
     }
-    // value everything in USDT at the exchange (fair) price
-    const usd = (x0: bigint, x1: bigint) => {
-      const h = this.cfg.hskIsToken0 ? Number(x0) / 10 ** dec0 : Number(x1) / 10 ** dec1;
-      const u = this.cfg.hskIsToken0 ? Number(x1) / 10 ** dec1 : Number(x0) / 10 ** dec0;
-      return h * fair + u;
-    };
-    const earned0 = await this.read<bigint>(v, this.vaultAbi, 'feesEarned0');
-    const earned1 = await this.read<bigint>(v, this.vaultAbi, 'feesEarned1');
-    const navUsd = usd(bal0 + (position?.amount0 ?? 0n) + (position?.fees0 ?? 0n), bal1 + (position?.amount1 ?? 0n) + (position?.fees1 ?? 0n));
+    // every figure in USDT at one exchange price
+    const hskOf = (x0: bigint, x1: bigint) => (this.cfg.hskIsToken0 ? Number(x0) / 10 ** dec0 : Number(x1) / 10 ** dec1);
+    const usdOf = (x0: bigint, x1: bigint) => (this.cfg.hskIsToken0 ? Number(x1) / 10 ** dec1 : Number(x0) / 10 ** dec0);
+    const at = (price: number) => (x0: bigint, x1: bigint) => hskOf(x0, x1) * price + usdOf(x0, x1);
+    const usd = at(fair);
+    const owed0 = position?.fees0 ?? 0n, owed1 = position?.fees1 ?? 0n;
+    // collected fees sit in the idle balances already; principal is everything that is not a fee
+    const navUsd = usd(bal0 + (position?.amount0 ?? 0n) + owed0, bal1 + (position?.amount1 ?? 0n) + owed1);
+    const feesUsd = usd(earned0 + owed0, earned1 + owed1);
+    const startUsd = at(this.cfg.startFair)(this.cfg.start.amount0, this.cfg.start.amount1);
     const holdUsd = usd(this.cfg.start.amount0, this.cfg.start.amount1);
-    const feesUsd = usd(earned0 + (position?.fees0 ?? 0n), earned1 + (position?.fees1 ?? 0n));
-    const vsHoldPct = holdUsd > 0 ? ((navUsd - holdUsd) / holdUsd) * 100 : 0;
+    const gasUsd = (Number(this.gasWeiSpent()) / 1e18) * fair; // HSK gas valued at the same price
+    const vsHoldUsd = navUsd - gasUsd - holdUsd;
+    const vsHoldPct = holdUsd > 0 ? (vsHoldUsd / holdUsd) * 100 : 0;
+    const riskUsd = hskOf(bal0, bal1) * fair;
     const state: DeskState = {
-      fair, sigma1m, spotTick, twapTick, poolPrice, hskIsToken0: this.cfg.hskIsToken0, dec0, dec1, spacing,
+      fair, sigma1m, spotTick: slot0[1], twapTick, poolPrice, hskIsToken0: this.cfg.hskIsToken0, dec0, dec1, spacing,
       feeBps: fee / 100, bal0, bal1, position, lossVsHoldPct: -vsHoldPct, mandate, stopped, paused,
       secondsSinceRebalance: Number(block.timestamp - last),
+      gasLeftWei, gasReserveWei: EXIT_GAS_UNITS * gasPrice, riskUsd,
     };
-    return { state, navUsd, holdUsd, feesUsd, vsHoldPct, tokenId };
+    return {
+      state, tokenId, fair, priceAt, navUsd, principalUsd: navUsd - feesUsd, feesUsd, startUsd, holdUsd, gasUsd,
+      vsStartUsd: navUsd - gasUsd - startUsd, vsHoldUsd, vsHoldPct,
+    };
   }
 
   /// One tick. Returns the ledger entry.
   async tick(): Promise<{ action: Action; entry: ReturnType<Ledger['add']> }> {
     const q = await this.feed.next();
-    const snap = await this.snapshot(q.price, this.feed.sigma1m());
+    const snap = await this.snapshot(q.price, this.feed.sigma1m(), q.at);
     let action = decide(snap.state, this.settings);
-    const review = await this.advisor.review(action, snap.state, this.settings);
-    let widthNote = '';
-    if (action.kind === 'rebalance' && review.verdict === 'skip' && !action.swap) {
-      action = { kind: 'hold', reason: `AI advisor skipped the re-quote: ${review.reason}`, facts: action.facts };
-    } else if (action.kind === 'rebalance' && (review.verdict === 'widen' || review.verdict === 'tighten') && action.mint) {
-      const r = rangeFor(snap.state, this.settings, review.verdict === 'widen' ? 1.5 : 0.75);
-      action.mint.tickLower = r.tickLower; action.mint.tickUpper = r.tickUpper;
-      widthNote = ` AI advisor ${review.verdict}ed the range.`;
-    }
-    const note = { at: q.at, fair: q.price, sources: q.sources, action: action.kind, reason: action.reason + widthNote, facts: action.facts, advisor: review };
+    const note = { at: q.at, fair: q.price, sources: q.sources, action: action.kind, reason: action.reason, facts: action.facts };
     const noteHash = keccak256(toBytes(JSON.stringify(note, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))));
-    const txs = await this.execute(action, noteHash);
-    const after = action.kind === 'hold' ? snap : await this.snapshot(q.price, this.feed.sigma1m());
+    const { txs, reason } = await this.execute(action, noteHash);
+    if (action.kind === 'exit' && txs.length === 0) action = { kind: 'hold', reason: reason ?? action.reason, facts: action.facts };
+    const after = txs.length === 0 ? snap : await this.snapshot(q.price, this.feed.sigma1m(), q.at);
+    const { state: _s, tokenId: _t, ...nav } = after;
     const entry = this.ledger.add({
-      kind: action.kind, reason: action.reason + widthNote, noteHash, advisor: review, txs,
-      nav: { fair: q.price, navUsd: after.navUsd, holdUsd: after.holdUsd, feesUsd: after.feesUsd, vsHoldPct: after.vsHoldPct },
+      kind: action.kind, reason: reason ?? action.reason, noteHash, txs, nav,
       facts: { ...action.facts, sources: q.sources },
     });
     return { action, entry };
   }
 
-  async send(label: string, functionName: string, args: unknown[]) {
+  private async send(label: string, functionName: string, args: unknown[]) {
     const r = await this.tx.send('agent', label, { address: this.cfg.vault, abi: this.vaultAbi, functionName, args });
-    return { label: r.label, hash: r.hash, link: r.link };
+    return { label: r.label, hash: r.hash, link: r.link, gasWei: r.gasWei.toString() };
   }
 
-  private async execute(a: Action, noteHash: Hex) {
-    if (a.kind === 'hold') {
-      if (process.env.LOG_HOLDS === '1') return [await this.send('hold receipt', 'logDecision', [noteHash])];
-      return [];
+  /// The name of the custom error a call would revert with, or null if it would succeed.
+  private async wouldRevert(functionName: string, args: unknown[]): Promise<string | null> {
+    try {
+      await this.c.pub.simulateContract({ address: this.cfg.vault, abi: this.vaultAbi, functionName, args, account: await this.c.account('agent') });
+      return null;
+    } catch (e) {
+      return revertName(e);
     }
-    if (a.kind === 'exit') return [await this.send('exit to base (agent stop-loss)', 'exitToBase', [noteHash])];
+  }
+
+  private async execute(a: Action, noteHash: Hex): Promise<{ txs: Awaited<ReturnType<Desk['send']>>[]; reason?: string }> {
+    if (a.kind === 'hold') {
+      if (process.env.LOG_HOLDS === '1') return { txs: [await this.send('hold receipt', 'logDecision', [noteHash])] };
+      return { txs: [] };
+    }
+    if (a.kind === 'exit') {
+      // exit = two receipts: pull all liquidity (the vault stops), then sell the risk token within the TWAP bound
+      const txs = a.pull ? [await this.send('pull liquidity (agent loss limit)', 'pullLiquidity', [noteHash])] : [];
+      const why = await this.wouldRevert('exitSwap', [noteHash]);
+      if (why === null) txs.push(await this.send('exit swap to USDT', 'exitSwap', [noteHash]));
+      const reason = why === 'NothingToSell' ? `${a.reason} Nothing sold: the pool is already past the bound (maxSwapMove from the TWAP); waiting.`
+        : why ? `${a.reason} Exit swap not sent (${why}).` : undefined;
+      return { txs, reason };
+    }
     const p = {
       closeCurrent: a.close,
       swapAmountIn: a.swap?.amountIn ?? 0n, zeroForOne: a.swap?.zeroForOne ?? false, swapLimitTick: a.swap?.limitTick ?? 0, swapMinOut: 0n,
@@ -127,7 +157,7 @@ export class Desk {
       amount0Desired: a.mint?.amount0 ?? 0n, amount1Desired: a.mint?.amount1 ?? 0n, amount0Min: 0n, amount1Min: 0n,
       noteHash,
     };
-    const label = [a.close ? 'close' : null, a.swap ? 'arbitrage swap' : null, a.mint ? 'quote liquidity' : null].filter(Boolean).join(' + ');
-    return [await this.send(label, 'rebalance', [p])];
+    const label = [a.close ? 'close' : null, a.swap ? 'inventory trade' : null, a.mint ? 'quote liquidity' : null].filter(Boolean).join(' + ');
+    return { txs: [await this.send(label, 'rebalance', [p])] };
   }
 }

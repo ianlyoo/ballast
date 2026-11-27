@@ -1,17 +1,12 @@
-// The AI part of the desk, kept on a short leash:
-//  - review(): looks at a proposed re-quote with its facts and may approve it, skip it, or widen/tighten
-//    the range. It cannot create a trade, change a swap, or touch a risk exit (exits never wait for it).
-//    The on-chain mandate caps whatever comes out.
-//  - parseChat(): turns the user's words into a typed intent; the desk validates it before anything changes.
-// Modes: ADVISOR=gemini (free-tier key on stdin as `gemini`) or ADVISOR=rules (no model, deterministic).
-// ADVISOR_CACHE=<file> stores every model answer by prompt hash, so a recorded run replays exactly.
+// The language part of the desk: it turns the user's chat into a typed intent, and nothing else. It takes no
+// part in any trading decision (those are policy.ts, deterministic). The desk validates every intent before
+// anything changes; an on-chain change also waits for the owner's signature.
+// Modes: INTENT_MODEL=gemini (free-tier key on stdin as `gemini`) or INTENT_MODEL=rules (no model).
+// INTENT_CACHE=<file> stores every model answer by prompt hash, so a recorded run replays exactly.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import type { Action, DeskState, Risk, Settings } from './policy.js';
+import type { Risk, Settings } from './policy.js';
 import { secret } from './secrets.js';
-
-export type Verdict = 'approve' | 'skip' | 'widen' | 'tighten';
-export interface Review { verdict: Verdict; reason: string; model: string }
 
 export type Intent =
   | { kind: 'settings'; changes: Partial<Pick<Settings, 'sizePct' | 'intervalSec' | 'risk' | 'lossLimitPct'>> }
@@ -20,16 +15,13 @@ export type Intent =
   | { kind: 'assets'; pair: string }
   | { kind: 'unknown' };
 
-export interface Advisor {
+export interface IntentParser {
   model: string;
-  review(a: Action, s: DeskState, settings: Settings): Promise<Review>;
   /** `by` names what parsed it: the model, or `rules` (with the model's failure in `note` when it fell back). */
   parseChat(text: string): Promise<Parsed>;
 }
 
 export interface Parsed { intent: Intent; by: string; note?: string }
-
-const fmt = (o: unknown) => JSON.stringify(o, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
 
 // ---------------------------------------------------------------- deterministic fallback
 
@@ -61,18 +53,12 @@ export function parseChatRules(text: string): Intent {
   return { kind: 'unknown' };
 }
 
-export class RulesAdvisor implements Advisor {
+export class RulesParser implements IntentParser {
   model = 'rules';
-  async review(): Promise<Review> { return { verdict: 'approve', reason: 'rules mode: the deterministic policy stands', model: this.model }; }
   async parseChat(text: string): Promise<Parsed> { return { intent: parseChatRules(text), by: 'rules' }; }
 }
 
 // ---------------------------------------------------------------- Gemini (free tier)
-
-const REVIEW_SYSTEM = `You review one proposed move of an automated liquidity desk on HSKSwap (a Uniswap V3 DEX on HSK Chain).
-The desk quotes a concentrated-liquidity range around the exchange (fair) price and may first trade the pool back to fair.
-You may answer only one of: "approve", "skip" (do not re-quote now; only allowed when no arbitrage swap is proposed), "widen" (1.5x range: choose when volatility or trend makes being knocked out of range likely), "tighten" (0.75x range: choose only in a calm, mean-reverting market).
-Default to "approve". Reply as JSON {"verdict": "...", "reason": "<one plain sentence a user can read, citing the numbers>"}.`;
 
 const CHAT_SYSTEM = `Turn a user's message to their liquidity-desk agent into one JSON intent. Allowed shapes:
 {"kind":"settings","changes":{"sizePct"?:0-100,"intervalSec"?:seconds,"risk"?:"low"|"medium"|"high","lossLimitPct"?:number}}
@@ -81,7 +67,7 @@ const CHAT_SYSTEM = `Turn a user's message to their liquidity-desk agent into on
 "status" = any question about positions, value, profit/PnL, fees or performance (e.g. "how am I doing against holding?"). "explain" = only "why did you ..." questions about the agent's last decision.
 "risk": low = wide range, high = tight range. "trade every 2 minutes" -> intervalSec 120. Reply with the JSON only.`;
 
-export class GeminiAdvisor implements Advisor {
+export class GeminiParser implements IntentParser {
   private cache: Record<string, string>;
   constructor(public model: string, private key: string | undefined, private cacheFile?: string) {
     this.cache = cacheFile && existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, 'utf8')) : {};
@@ -108,20 +94,6 @@ export class GeminiAdvisor implements Advisor {
     return text;
   }
 
-  async review(a: Action, s: DeskState, settings: Settings): Promise<Review> {
-    if (a.kind !== 'rebalance') return { verdict: 'approve', reason: a.kind === 'exit' ? 'risk exits never wait for the AI' : 'nothing to review', model: 'none' };
-    const user = fmt({ proposed: { reason: a.reason, swap: a.swap, mint: a.mint ? { tickLower: a.mint.tickLower, tickUpper: a.mint.tickUpper } : null },
-      market: { fair: s.fair, poolPrice: s.poolPrice, sigma1m: s.sigma1m, spotTick: s.spotTick, twapTick: s.twapTick },
-      settings: { risk: settings.risk, sizePct: settings.sizePct } });
-    try {
-      const j = JSON.parse(await this.ask(REVIEW_SYSTEM, user));
-      const v: Verdict = ['approve', 'skip', 'widen', 'tighten'].includes(j.verdict) ? j.verdict : 'approve';
-      return { verdict: v === 'skip' && a.swap ? 'approve' : v, reason: String(j.reason ?? '').slice(0, 300), model: this.model };
-    } catch (e) {
-      return { verdict: 'approve', reason: `advisor unavailable (${(e as Error).message.slice(0, 80)}); deterministic policy stands`, model: 'none' };
-    }
-  }
-
   async parseChat(text: string): Promise<Parsed> {
     let note = 'model gave no intent';
     try {
@@ -132,11 +104,11 @@ export class GeminiAdvisor implements Advisor {
   }
 }
 
-/** The free-tier model the desk uses; gemini-2.5-flash was withdrawn for new keys (404 on 11/27). */
+/** The free-tier model the chat uses; gemini-2.5-flash was withdrawn for new keys (404 on 11/27). */
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
-export async function advisorFromEnv(): Promise<Advisor> {
-  if ((process.env.ADVISOR ?? 'rules') === 'gemini')
-    return new GeminiAdvisor(process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL, await secret('gemini'), process.env.ADVISOR_CACHE);
-  return new RulesAdvisor();
+export async function parserFromEnv(): Promise<IntentParser> {
+  if ((process.env.INTENT_MODEL ?? 'rules') === 'gemini')
+    return new GeminiParser(process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL, await secret('gemini'), process.env.INTENT_CACHE);
+  return new RulesParser();
 }

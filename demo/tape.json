@@ -1,0 +1,288 @@
+{
+ "source": "HSKSwap WHSK/USDT 0.3% on HSK Chain mainnet (chain 177)",
+ "pool": "0x4ff515761864e7838b0adb8b5b2b8b7a068905dc",
+ "fetchedAt": "2026-11-27T04:38:23.747Z",
+ "excerpt": {
+  "fromBlock": 30677124,
+  "toBlock": 30694510,
+  "from": "2026-11-26T13:56:23.000Z",
+  "to": "2026-11-26T23:35:55.000Z",
+  "swaps": [
+   {
+    "block": 30677124,
+    "tx": "0x874f0d5784dc4856ad376aba7c92270ea3dbae228e04b6b252d371e1816f55c9",
+    "link": "https://hashkey.blockscout.com/tx/0x874f0d5784dc4856ad376aba7c92270ea3dbae228e04b6b252d371e1816f55c9",
+    "amount0": "-189070000000000000000",
+    "amount1": "14999421",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677135,
+    "tx": "0x7a76e44a55aa202c9b07e094f590d8b94adb36131fe7319a2dfde38b598a89bc",
+    "link": "https://hashkey.blockscout.com/tx/0x7a76e44a55aa202c9b07e094f590d8b94adb36131fe7319a2dfde38b598a89bc",
+    "amount0": "-189060000000000000000",
+    "amount1": "14999708",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677181,
+    "tx": "0x590b6f947599a81741831346fbf912a8aab30489576242f3ee33d57aa4a9fca3",
+    "link": "https://hashkey.blockscout.com/tx/0x590b6f947599a81741831346fbf912a8aab30489576242f3ee33d57aa4a9fca3",
+    "amount0": "-124000000000000000000",
+    "amount1": "9838542",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677188,
+    "tx": "0xbd502c5688936c5d7f97219188dc7ca1a45286b57c38bfd5ce07ac271996ecea",
+    "link": "https://hashkey.blockscout.com/tx/0xbd502c5688936c5d7f97219188dc7ca1a45286b57c38bfd5ce07ac271996ecea",
+    "amount0": "-189040000000000000000",
+    "amount1": "14999911",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677191,
+    "tx": "0xa993456768dacb5387bdc74427d3837f20df3ba4cae1d6729656dbeba52ab1ba",
+    "link": "https://hashkey.blockscout.com/tx/0xa993456768dacb5387bdc74427d3837f20df3ba4cae1d6729656dbeba52ab1ba",
+    "amount0": "-189020000000000000000",
+    "amount1": "14999405",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677200,
+    "tx": "0xc0739065faf38e0971f32800311b6994d64304bfa629a250b42bcf71ba9e8168",
+    "link": "https://hashkey.blockscout.com/tx/0xc0739065faf38e0971f32800311b6994d64304bfa629a250b42bcf71ba9e8168",
+    "amount0": "-151200000000000000000",
+    "amount1": "11999033",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677204,
+    "tx": "0x23cb8e4995cbad4b75b74bf40d9069e484b6e05dabad6dd2300f2a71a730764b",
+    "link": "https://hashkey.blockscout.com/tx/0x23cb8e4995cbad4b75b74bf40d9069e484b6e05dabad6dd2300f2a71a730764b",
+    "amount0": "-189000000000000000000",
+    "amount1": "14999763",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677231,
+    "tx": "0xb7fa8e13d55ee95dbdb6e7a0d530a246d058fa6d95ac181d7e9a8c27ae110172",
+    "link": "https://hashkey.blockscout.com/tx/0xb7fa8e13d55ee95dbdb6e7a0d530a246d058fa6d95ac181d7e9a8c27ae110172",
+    "amount0": "-188980000000000000000",
+    "amount1": "14999256",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677234,
+    "tx": "0xc0710176bac2eab078453802dc9ffa0042bada58cb8502b973bf52034b1249d5",
+    "link": "https://hashkey.blockscout.com/tx/0xc0710176bac2eab078453802dc9ffa0042bada58cb8502b973bf52034b1249d5",
+    "amount0": "-188970000000000000000",
+    "amount1": "14999543",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677235,
+    "tx": "0xb4c99620fe2d92e424f5b2bd3342adca2ce5ac530696aab6434427139cd2d618",
+    "link": "https://hashkey.blockscout.com/tx/0xb4c99620fe2d92e424f5b2bd3342adca2ce5ac530696aab6434427139cd2d618",
+    "amount0": "-251930000000000000000",
+    "amount1": "19998690",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677237,
+    "tx": "0x8ca8c9512f6b5cf66578cccc4afc51542e9aec73494816f7ad100f489e9f9827",
+    "link": "https://hashkey.blockscout.com/tx/0x8ca8c9512f6b5cf66578cccc4afc51542e9aec73494816f7ad100f489e9f9827",
+    "amount0": "-188940000000000000000",
+    "amount1": "14999683",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677237,
+    "tx": "0xf1373b97aa6efafeb074e267083d369b8f81e7b00317029aaee6587a6dbfd94b",
+    "link": "https://hashkey.blockscout.com/tx/0xf1373b97aa6efafeb074e267083d369b8f81e7b00317029aaee6587a6dbfd94b",
+    "amount0": "-161760000000000000000",
+    "amount1": "12842759",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677239,
+    "tx": "0xca427c7bc3b5bb50df28df08297fe244f217a67a422336bcb554864fef6aae8d",
+    "link": "https://hashkey.blockscout.com/tx/0xca427c7bc3b5bb50df28df08297fe244f217a67a422336bcb554864fef6aae8d",
+    "amount0": "-188910000000000000000",
+    "amount1": "14999306",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677245,
+    "tx": "0x1a553ecdf624e1a74f7faca244fb0150fa7502fe589c3a103ffb0b1e2566ebdf",
+    "link": "https://hashkey.blockscout.com/tx/0x1a553ecdf624e1a74f7faca244fb0150fa7502fe589c3a103ffb0b1e2566ebdf",
+    "amount0": "-188900000000000000000",
+    "amount1": "14999593",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677280,
+    "tx": "0x158eed0caa147758163947dcfcca5dfe1fe41a488f09833a446aa5b3cd51105f",
+    "link": "https://hashkey.blockscout.com/tx/0x158eed0caa147758163947dcfcca5dfe1fe41a488f09833a446aa5b3cd51105f",
+    "amount0": "-188890000000000000000",
+    "amount1": "14999879",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677282,
+    "tx": "0x4a6add79d51f6678443e363d98c84550139bc0fd297e98fc141900c54aa324f2",
+    "link": "https://hashkey.blockscout.com/tx/0x4a6add79d51f6678443e363d98c84550139bc0fd297e98fc141900c54aa324f2",
+    "amount0": "-188870000000000000000",
+    "amount1": "14999372",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677317,
+    "tx": "0x3a37da770cc378f8f84e5875992084e6b72195cf62b27533995fdb4894e76f1f",
+    "link": "https://hashkey.blockscout.com/tx/0x3a37da770cc378f8f84e5875992084e6b72195cf62b27533995fdb4894e76f1f",
+    "amount0": "-151080000000000000000",
+    "amount1": "11999005",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677425,
+    "tx": "0x4aa4196e9792c37a9640492285852646ef70e2ba84f7a550555bafd0a14ad454",
+    "link": "https://hashkey.blockscout.com/tx/0x4aa4196e9792c37a9640492285852646ef70e2ba84f7a550555bafd0a14ad454",
+    "amount0": "-151080000000000000000",
+    "amount1": "11999696",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677526,
+    "tx": "0x34fa4c74b8a17ff74d010f3897faf7975c5a2daa1434fe2f689c35ba3d7b83be",
+    "link": "https://hashkey.blockscout.com/tx/0x34fa4c74b8a17ff74d010f3897faf7975c5a2daa1434fe2f689c35ba3d7b83be",
+    "amount0": "-151070000000000000000",
+    "amount1": "11999592",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677547,
+    "tx": "0xed30dfec1a74d7e3339540850b56e4a775a79139e6f16ff753f82992d3e80cdd",
+    "link": "https://hashkey.blockscout.com/tx/0xed30dfec1a74d7e3339540850b56e4a775a79139e6f16ff753f82992d3e80cdd",
+    "amount0": "-151060000000000000000",
+    "amount1": "11999490",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677619,
+    "tx": "0xd7d00bb88a75e92fba487e8706a622b732303e0d6e91f9c77c3b720596bb076b",
+    "link": "https://hashkey.blockscout.com/tx/0xd7d00bb88a75e92fba487e8706a622b732303e0d6e91f9c77c3b720596bb076b",
+    "amount0": "-188820000000000000000",
+    "amount1": "14999936",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677621,
+    "tx": "0x863da99f490ef583f6f97178f4f094cd300bd01e8f58a8547fb595086a72925c",
+    "link": "https://hashkey.blockscout.com/tx/0x863da99f490ef583f6f97178f4f094cd300bd01e8f58a8547fb595086a72925c",
+    "amount0": "-188800000000000000000",
+    "amount1": "14999428",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677624,
+    "tx": "0x159d02a92e5c2c3bc23b8953f06340ed96fef9ed5377f2cdf8cb199b4e87a921",
+    "link": "https://hashkey.blockscout.com/tx/0x159d02a92e5c2c3bc23b8953f06340ed96fef9ed5377f2cdf8cb199b4e87a921",
+    "amount0": "-151030000000000000000",
+    "amount1": "11999526",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30677632,
+    "tx": "0xa7477230c6f3394716d8175fed6fad6fe8af9405b9b1921891a29db5a6f35a44",
+    "link": "https://hashkey.blockscout.com/tx/0xa7477230c6f3394716d8175fed6fad6fe8af9405b9b1921891a29db5a6f35a44",
+    "amount0": "-151020000000000000000",
+    "amount1": "11999423",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30681332,
+    "tx": "0x52d40bd73965ea72f36ab1ffac8e1134b9b24d63a6cb22364c6d8c41498b0d5c",
+    "link": "https://hashkey.blockscout.com/tx/0x52d40bd73965ea72f36ab1ffac8e1134b9b24d63a6cb22364c6d8c41498b0d5c",
+    "amount0": "-188770000000000000000",
+    "amount1": "14999852",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30681332,
+    "tx": "0xe1147c49b788931842d9bd0d58f0927286fb48e791876bfb2243d4962e740a33",
+    "link": "https://hashkey.blockscout.com/tx/0xe1147c49b788931842d9bd0d58f0927286fb48e791876bfb2243d4962e740a33",
+    "amount0": "-440360000000000000000",
+    "amount1": "34995642",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30681332,
+    "tx": "0x4b2641588ae60036e61cc244f9b218387cc13e2f523edfc877dcda8cf6b00232",
+    "link": "https://hashkey.blockscout.com/tx/0x4b2641588ae60036e61cc244f9b218387cc13e2f523edfc877dcda8cf6b00232",
+    "amount0": "-314580000000000000000",
+    "amount1": "25003440",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30690477,
+    "tx": "0x322b67e59b7712a1f1b5f4713a307e5a8576375647dcb0fca12515072b60f40e",
+    "link": "https://hashkey.blockscout.com/tx/0x322b67e59b7712a1f1b5f4713a307e5a8576375647dcb0fca12515072b60f40e",
+    "amount0": "-188700000000000000000",
+    "amount1": "14999689",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30694506,
+    "tx": "0x29309822873fb85b51ca21499c56d27306445c46eb4fac82a27e9f007377ca9c",
+    "link": "https://hashkey.blockscout.com/tx/0x29309822873fb85b51ca21499c56d27306445c46eb4fac82a27e9f007377ca9c",
+    "amount0": "-188690000000000000000",
+    "amount1": "14999973",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   },
+   {
+    "block": 30694510,
+    "tx": "0x9d024c376177b09ea17d8fe1707d5f622b4ac704860f58b88709aa5d1dc8c75e",
+    "link": "https://hashkey.blockscout.com/tx/0x9d024c376177b09ea17d8fe1707d5f622b4ac704860f58b88709aa5d1dc8c75e",
+    "amount0": "-188670000000000000000",
+    "amount1": "14999464",
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154"
+   }
+  ]
+ },
+ "week": {
+  "days": 7,
+  "fromBlock": 30400980,
+  "toBlock": 30703380,
+  "swaps": 944,
+  "usdVolume": 19410,
+  "distinctSenders": 19,
+  "topSenders": [
+   {
+    "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154",
+    "swaps": 903,
+    "share": 0.957
+   },
+   {
+    "from": "0x98d50f1e66ad28ad1beeb377e83c940ea8ca5568",
+    "swaps": 8,
+    "share": 0.008
+   },
+   {
+    "from": "0x8745a069574f6cd367d9877f04715617a77b7a6d",
+    "swaps": 5,
+    "share": 0.005
+   },
+   {
+    "from": "0x7e093ba1474b79481f9b87d66c99a819f25e82e2",
+    "swaps": 4,
+    "share": 0.004
+   },
+   {
+    "from": "0x05c6516a09b04230620843ea2b624056658697c6",
+    "swaps": 3,
+    "share": 0.003
+   }
+  ]
+ }
+}

@@ -190,18 +190,19 @@
   },
   {
    "price": 0.07964,
-   "chat": "Tighten my stop: 8% below and 25% above the current price.",
-   "label": "scripted: owner changes the stop band in chat"
+   "chat": [
+    "Tighten my stop: 8% below and 25% above the current price.",
+    "Set my loss limit to 1% against holding."
+   ],
+   "label": "scripted: owner tightens the stop band and the loss limit in chat"
   },
   {
    "price": 0.078047,
-   "agentOffline": true,
-   "label": "synthetic stress 1/5: -2% while the agent is offline"
+   "label": "synthetic stress 1/5: -2% while the agent is online"
   },
   {
    "price": 0.074862,
-   "agentOffline": true,
-   "label": "synthetic stress 2/5: -6% while the agent is offline"
+   "label": "synthetic stress 2/5: -6% while the agent is online"
   },
   {
    "price": 0.07088,

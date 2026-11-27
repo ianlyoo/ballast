@@ -1,7 +1,7 @@
 // Pure, fast tests: the decision rules, the V3 math, and the chat parser (no chain needed).
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseChatRules } from '../src/advisor.js';
+import { parseChatRules } from '../src/intent.js';
 import { DEFAULT_SETTINGS, decide, rangeFor, tickForUsdPrice, type DeskState } from '../src/policy.js';
 import { amountsForLiquidity, priceAtTick, sqrtPriceAtTick, tickAtPrice } from '../src/v3math.js';
 
@@ -13,7 +13,8 @@ const base = (o: Partial<DeskState> = {}): DeskState => {
     bal0: 800_000_000n, bal1: 10_000n * 10n ** 18n, position: null, lossVsHoldPct: 0,
     mandate: { maxAmount0: 10n ** 12n, maxAmount1: 10n ** 24n, maxSwapIn0: 10n ** 12n, maxSwapIn1: 10n ** 24n, minWidth: 120, maxWidth: 2000,
       maxSpotTwapGap: 400, maxSwapMove: 800, stopLower: t - 1500, stopUpper: t + 1500, minInterval: 60, twapWindow: 60 },
-    stopped: false, paused: false, secondsSinceRebalance: 1000, ...o,
+    stopped: false, paused: false, secondsSinceRebalance: 1000,
+    gasLeftWei: 10n ** 18n, gasReserveWei: 10n ** 15n, riskUsd: 800, ...o,
   };
 };
 
@@ -42,7 +43,7 @@ describe('policy', () => {
     assert.ok(a.mint!.tickLower < fairTick && fairTick < a.mint!.tickUpper);
     assert.ok(a.mint!.tickUpper - a.mint!.tickLower <= 2000 && a.mint!.tickLower % 60 === 0);
   });
-  it('a pool 5% under fair triggers the arbitrage leg, limited to the fair tick', () => {
+  it('a pool 5% under the exchange price triggers one inventory trade, limited to the exchange-price tick', () => {
     const s = base(); const t = tickForUsdPrice(s, 0.08 * 0.95);
     const a = decide({ ...s, spotTick: t, twapTick: t, poolPrice: 0.076 }, DEFAULT_SETTINGS);
     assert.ok(a.kind === 'rebalance' && a.swap);
@@ -53,13 +54,31 @@ describe('policy', () => {
     const a = decide({ ...s, spotTick: t, twapTick: t, poolPrice: 0.08 * 0.997 }, DEFAULT_SETTINGS);
     assert.ok(a.kind === 'rebalance' && a.swap === null);
   });
+  it('with a centred quote, a small gap is a WAIT that states its inputs', () => {
+    const s = base(); const t = tickForUsdPrice(s, 0.08 * 0.997);
+    const r = rangeFor(s, DEFAULT_SETTINGS);
+    const pos = { tickLower: r.tickLower, tickUpper: r.tickUpper, amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n };
+    const a = decide({ ...s, position: pos, spotTick: t, twapTick: t, poolPrice: 0.08 * 0.997 }, DEFAULT_SETTINGS);
+    assert.equal(a.kind, 'hold');
+    assert.match(a.reason, /30 bps below exchanges, inside the 50 bps fee \+ buffer: no trade/);
+  });
+  it('gas budget: below the exit reserve it stops quoting, but still exits', () => {
+    const low = { gasLeftWei: 10n ** 14n, gasReserveWei: 10n ** 15n };
+    assert.equal(decide(base(low), DEFAULT_SETTINGS).kind, 'hold');
+    const pos = { tickLower: 0, tickUpper: 1, amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n };
+    assert.equal(decide(base({ ...low, position: pos, lossVsHoldPct: 3.5 }), DEFAULT_SETTINGS).kind, 'exit');
+  });
   it('risk comes first: loss limit and stop band exit; manipulation and frequency hold', () => {
     const pos = { tickLower: 0, tickUpper: 1, amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n };
-    assert.equal(decide(base({ position: pos, lossVsHoldPct: 3.5 }), DEFAULT_SETTINGS).kind, 'exit');
+    const exit = decide(base({ position: pos, lossVsHoldPct: 3.5 }), DEFAULT_SETTINGS);
+    assert.ok(exit.kind === 'exit' && exit.pull, 'loss limit: pull first');
     assert.equal(decide(base({ fair: 0.06 }), DEFAULT_SETTINGS).kind, 'exit');
     const s = base(); assert.equal(decide({ ...s, spotTick: s.twapTick + 500 }, DEFAULT_SETTINGS).kind, 'hold');
     assert.equal(decide(base({ secondsSinceRebalance: 10 }), DEFAULT_SETTINGS).kind, 'hold');
-    assert.equal(decide(base({ stopped: true }), DEFAULT_SETTINGS).kind, 'hold');
+    const rest = decide(base({ stopped: true }), DEFAULT_SETTINGS); // stopped with inventory: keep selling, never reopen
+    assert.ok(rest.kind === 'exit' && !rest.pull);
+    assert.equal(decide(base({ stopped: true, riskUsd: 0 }), DEFAULT_SETTINGS).kind, 'hold');
+    assert.equal(decide(base({ fair: 0.06, riskUsd: 0 }), DEFAULT_SETTINGS).kind, 'hold', 'all USDT already: nothing to exit');
   });
   it('risk setting widens or tightens the range', () => {
     const w = (risk: 'low' | 'high') => { const r = rangeFor(base(), { ...DEFAULT_SETTINGS, risk }); return r.tickUpper - r.tickLower; };
@@ -74,6 +93,7 @@ describe('chat rules parser', () => {
     ['make it more conservative and only trade every 5 minutes', { kind: 'settings', changes: { intervalSec: 300, risk: 'low' } }],
     ['use 40% of the funds', { kind: 'settings', changes: { sizePct: 40 } }],
     ['exit if the loss reaches 2%', { kind: 'settings', changes: { lossLimitPct: 2 } }],
+    ['Set my loss limit to 1% against holding.', { kind: 'settings', changes: { lossLimitPct: 1 } }],
     ['pause', { kind: 'pause' }],
     ['how am I doing vs just holding?', { kind: 'status' }],
     ['why did you do that?', { kind: 'explain' }],
