@@ -69,22 +69,22 @@ export function tickForUsdPrice(s: Pick<DeskState, 'hskIsToken0' | 'dec0' | 'dec
 }
 
 /// The quote's range: centred on the exchange price, as wide as the risk setting within the mandate's widths,
-/// and inside the stop band. Where the band cuts it, it slides inward at full width rather than narrowing below
-/// minWidth; when the band itself is narrower than minWidth no range can be minted and this returns null.
+/// and inside the stop band. Ticks sit on the pool's spacing, so the only widths that exist are the multiples
+/// of the spacing between minWidth and maxWidth that also fit the band; the risk width is clamped into that
+/// set, and where the band cuts the range it slides inward at that width. When the set is empty no range can
+/// be minted and this returns null.
 export function rangeFor(s: DeskState, settings: Settings): { tickLower: number; tickUpper: number; halfWidth: number } | null {
   const center = tickForUsdPrice(s, s.fair);
-  let half = RISK_HALF_WIDTH[settings.risk];
-  half = Math.max(half, Math.ceil(s.mandate.minWidth / 2), s.spacing);
-  half = Math.min(half, Math.floor(s.mandate.maxWidth / 2));
-  let tickLower = alignTick(center - half, s.spacing, 'down');
-  let tickUpper = alignTick(center + half, s.spacing, 'up');
-  while (tickUpper - tickLower > s.mandate.maxWidth) { tickLower += s.spacing; if (tickUpper - tickLower > s.mandate.maxWidth) tickUpper -= s.spacing; }
   const lo = alignTick(s.mandate.stopLower, s.spacing, 'up'), hi = alignTick(s.mandate.stopUpper, s.spacing, 'down');
-  if (hi - lo < s.mandate.minWidth) return null;
-  const width = Math.min(tickUpper - tickLower, hi - lo);
+  const fewest = Math.max(alignTick(s.mandate.minWidth, s.spacing, 'up'), s.spacing);
+  const most = Math.min(alignTick(s.mandate.maxWidth, s.spacing, 'down'), hi - lo);
+  if (fewest > most) return null;
+  const width = Math.min(Math.max(alignTick(2 * RISK_HALF_WIDTH[settings.risk], s.spacing, 'up'), fewest), most);
+  let tickLower = alignTick(center - width / 2, s.spacing, 'down');
+  let tickUpper = tickLower + width;
   if (tickLower < lo) { tickLower = lo; tickUpper = lo + width; }
   if (tickUpper > hi) { tickUpper = hi; tickLower = hi - width; }
-  return { tickLower, tickUpper, halfWidth: half };
+  return { tickLower, tickUpper, halfWidth: width / 2 };
 }
 
 function min(a: bigint, b: bigint) { return a < b ? a : b; }
@@ -130,7 +130,7 @@ export function decide(s: DeskState, settings: Settings): Action {
 
   const size = BigInt(Math.round(settings.sizePct * 100));
   const range = rangeFor(s, settings);
-  if (!range) return { kind: 'hold', reason: `The stop band is narrower than the mandate's minimum width (${s.mandate.minWidth} ticks): no range can be quoted inside it; waiting for the owner.`, facts };
+  if (!range) return { kind: 'hold', reason: `No range the vault accepts: on a ${s.spacing}-tick spacing no width lies between the mandate's ${s.mandate.minWidth} and ${s.mandate.maxWidth} ticks inside the stop band; waiting for the owner.`, facts };
 
   // 2. Inventory trade: the pool is off the exchange price by more than the fee plus a buffer -> one bounded
   //    swap toward the exchange price (paying the pool fee), then re-quote. Inside fee + buffer -> wait.

@@ -95,6 +95,18 @@ describe('policy', () => {
     assert.equal(plan.kind, 'hold');
     assert.match(plan.reason, /no TWAP/);
   });
+  it('a mandate with no spacing-aligned width between its limits is a WAIT, not a mint the vault refuses', () => {
+    assert.equal(rangeFor(base({ mandate: { ...base().mandate, minWidth: 61, maxWidth: 119 } }), DEFAULT_SETTINGS), null, 'the review\'s probe: 61-119 on spacing 60');
+    const a = decide(base({ mandate: { ...base().mandate, minWidth: 61, maxWidth: 119 } }), DEFAULT_SETTINGS);
+    assert.equal(a.kind, 'hold');
+    assert.match(a.reason, /No range the vault accepts/);
+    // every width the planner proposes is a multiple of the spacing within the limits
+    for (const [minWidth, maxWidth] of [[60, 60], [61, 180], [100, 2000], [1, 59 + 60]]) for (const risk of ['low', 'medium', 'high'] as const) {
+      const r = rangeFor(base({ mandate: { ...base().mandate, minWidth, maxWidth } }), { ...DEFAULT_SETTINGS, risk })!;
+      const w = r.tickUpper - r.tickLower;
+      assert.ok(w >= minWidth && w <= maxWidth && w % 60 === 0 && r.tickLower % 60 === 0, `${minWidth}-${maxWidth} ${risk}: width ${w}`);
+    }
+  });
   it('risk setting widens or tightens the range', () => {
     const w = (risk: 'low' | 'high') => { const r = rangeFor(base(), { ...DEFAULT_SETTINGS, risk })!; return r.tickUpper - r.tickLower; };
     assert.ok(w('low') > w('high'));
@@ -147,7 +159,7 @@ describe('the planner proposes only what the vault can execute', () => {
   it('a stop band narrower than minWidth is an explicit WAIT, not an order the vault refuses', () => {
     const a = decide(base({ mandate: { ...base().mandate, minWidth: 1000, stopLower: t - 200, stopUpper: t + 200 } }), DEFAULT_SETTINGS);
     assert.equal(a.kind, 'hold');
-    assert.match(a.reason, /narrower than the mandate's minimum width/);
+    assert.match(a.reason, /No range the vault accepts/);
   });
   it('a swap limit held behind the spot by the TWAP bound is dropped, with the reason', () => {
     // pool 1000 ticks under fair, TWAP 400 further under it: twap + maxSwapMove lands below the spot
