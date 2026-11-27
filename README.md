@@ -11,7 +11,7 @@ Ballast is an agent that sits on the maker side of HSKSwap (HSK Chain's Uniswap�
 
 You set the mandate in plain English: *"tighten my stop: 8% below and 25% above"*, *"set my loss limit to 1% against holding"*, *"how am I doing against holding?"*. Anything that changes the on‑chain rules waits for your signature.
 
-> Built for the HSK Chain Horizon Hackathon · Seoul, Track 1 (AI Agent Trading). Live on HSK Chain testnet (chain 133) on the real HSKSwap factory, position manager and router, with a **disclosed mock WHSK/USDT pair** (testnet has no WHSK/USDT liquidity to quote against). Prices come from the real exchanges, the flow is a replay of real mainnet swaps, and a read‑only log applies the same rule to the real mainnet pool.
+> Built for the HSK Chain Horizon Hackathon · Seoul, Track 1 (AI Agent Trading). Live on HSK Chain testnet (chain 133) on the real HSKSwap factory, position manager and router, with a **disclosed mock WHSK/USDT pair**. Testnet does have WHSK/USDT pools, but they trade far from the market: at block 36287677 the 0.05% pool stood at 78.15 USDT per WHSK and the 0.3% pool at 54.21, against about 0.08 on exchanges. A desk anchored to the exchange price would see a permanent gap of roughly 1000×, so the mock pair opens at the real price instead. Prices come from the real exchanges, the flow is a replay of real mainnet swaps, and a read‑only log applies the same rule to the real mainnet pool.
 
 ## Why the maker side
 

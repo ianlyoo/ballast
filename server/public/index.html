@@ -53,7 +53,7 @@
 </head>
 <body>
 <header>
-  <h1>Ballast</h1><span class="tag">a liquidity desk agent for HSKSwap: it quotes liquidity and is paid the fee, instead of paying it</span>
+  <h1>Ballast</h1><span class="tag">a liquidity desk agent for HSKSwap: it quotes liquidity and is paid its share of the 0.3% fee on flow it fills; it pays the fee only on its own inventory trades</span>
   <span class="net" id="net"></span>
 </header>
 <main>
@@ -72,7 +72,7 @@
     <div class="panel">
       <div style="display:flex;justify-content:space-between"><b>Range vs. price</b><span class="s" id="prices" style="color:var(--dim)"></span></div>
       <div id="bar"><div class="track"></div></div>
-      <div class="legend"><span><span class="good">■</span> liquidity range</span><span><span style="color:var(--acc)">|</span> exchange price</span><span><span class="warn">|</span> HSKSwap pool price</span><span><span class="bad">|</span> on-chain stop band</span></div>
+      <div class="legend"><span><span class="good">■</span> liquidity range</span><span><span style="color:var(--acc)">|</span> exchange price</span><span><span class="warn">|</span> HSKSwap pool price</span><span><span class="bad">|</span> stop band (vault rule; a keeper executes it)</span></div>
     </div>
     <div class="panel" id="log"><table><tbody id="rows"></tbody></table></div>
   </section>
