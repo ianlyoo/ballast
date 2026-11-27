@@ -260,6 +260,17 @@ describe('desk server: owner-signing boundary', () => {
     assert.deepEqual(h.sends.map((x) => [x.fn, ...x.args.map(String)]), want);
   });
 
+  it('the withdraw preview shows each amount exactly, from one base unit to above the safe-integer range', async () => {
+    const a = await login();
+    Object.assign(h.v, { paused: true });
+    h.v.bal[W.hsk] = 123_456_789_012_345_678_901n; h.v.bal[W.usd] = 1n; // (Number() of the first loses its last digits)
+    const { pending, reply } = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body;
+    assert.match(reply, /^Withdraw 123\.456789012345678901 WHSK and 0\.000001 USDT to /);
+    assert.deepEqual(pending.calls.map((c: any) => String(c.args[2])), ['123456789012345678901', '1']);
+    h.v.bal[W.hsk] = 0n; h.v.bal[W.usd] = 2_500_000n;
+    assert.match((await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body.reply, /^Withdraw 2\.5 USDT to /);
+  });
+
   it('any input a withdraw preview read that differs at the confirmation refuses it, and nothing is sent', async () => {
     const a = await login();
     const pos = (id: bigint) => Object.assign(h.v, { tokenId: id, position: id ? { amount0: 10n ** 18n, amount1: 1n, fees0: 0n, fees1: 0n } : null });

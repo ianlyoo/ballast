@@ -7,7 +7,7 @@
 // and stored with the preview; the confirmation sends exactly those calls, and is refused if anything that
 // read saw is different when it is read again.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { formatEther, formatGwei, type Address } from 'viem';
+import { formatEther, formatGwei, formatUnits, type Address } from 'viem';
 import { erc20Abi, vaultArtifact } from './abi.js';
 import type { Desk } from './desk.js';
 import { CodedError } from './errors.js';
@@ -143,7 +143,7 @@ export class Chat {
         const legs = ([[this.w.hsk, v.bh, dh, 'WHSK'], [this.w.usd, v.bu, du, 'USDT']] as [Address, bigint, number, string][]).filter(([, b]) => b > 0n);
         if (!legs.length) return { intent, reply: 'The vault holds nothing to withdraw.' };
         const calls = legs.map(([t, b]) => ({ label: 'owner: withdraw', fn: 'withdraw', args: [t, this.w.owner, b] }));
-        const amounts = legs.map(([, b, dec, sym]) => `${(Number(b) / 10 ** dec).toFixed(dec === 6 ? 2 : 4)} ${sym}`);
+        const amounts = legs.map(([, b, dec, sym]) => `${formatUnits(b, dec)} ${sym}`); // exact: the integer the call sends, at the token's decimals
         return this.ask(session, intent, `Withdraw ${amounts.join(' and ')} to ${this.w.owner} (exactly what the vault holds now; refused if that changes before you confirm).`, calls, { inputs });
       }
       case 'unstick': {
