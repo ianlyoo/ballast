@@ -31,7 +31,7 @@ export const refusalOf = (l: JournalLine): string | undefined => l.refusal ?? /â
 
 const read = (f: string): JournalLine[] => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const key = (l: Pick<JournalLine, 'chainId' | 'hash'>) => `${l.chainId}:${l.hash.toLowerCase()}`;
-// a settled line, ranked by what it says the mined transaction was: ours, a repricing of ours, or another's
+// a settled line for a transaction we did not send, ranked by what it says it was: a repricing of ours or not
 const settles = (l: JournalLine) => (!l.replaces ? 2 : l.replacement === 'repriced' ? 1 : 0);
 
 export class TxJournal {
@@ -52,17 +52,22 @@ export class TxJournal {
   latest(): JournalLine[] {
     const m = new Map<string, JournalLine>(), mined = new Map<string, JournalLine>(), lines = this.lines();
     // One mined transaction can settle several of ours, a line each. As a receipt it is what it was: our own send
-    // if it is one, else a repricing of ours if it was one (with that refusal), else the replacement. So the
-    // receipt is the best of its settled lines over what we wrote before it settled; what it did to each of the
-    // others is in the fold below.
+    // if we wrote it before it mined (its label, refusal, what it cancels), else a repricing of ours if it was
+    // one (with that refusal), else the replacement. What it did to each of the others is in the fold below.
+    const sent = new Set<string>();
     for (const l of lines) {
       const k = key(l), prev = m.get(k);
-      if (l.status !== 'success' && l.status !== 'reverted') { m.set(k, { ...prev, ...l }); continue; }
+      if (l.status !== 'success' && l.status !== 'reverted') { m.set(k, { ...prev, ...l }); sent.add(k); continue; }
       if (!prev) m.set(k, {} as JournalLine); // (keeps the order lines were first written in)
       const b = mined.get(k);
       if (!b || settles(l) > settles(b)) mined.set(k, l);
     }
-    for (const [k, l] of mined) m.set(k, { ...m.get(k), ...l });
+    for (const [k, l] of mined) {
+      const ours = m.get(k)!;
+      if (!sent.has(k)) { m.set(k, { ...ours, ...l }); continue; }
+      const { replaces: _r, replacement: _p, ...outcome } = l;
+      m.set(k, { ...ours, ...outcome, label: ours.label, refusal: ours.refusal });
+    }
     // from every appended line, not the merged view: one mined transaction can settle two of ours at its nonce
     // (a send and our own cancellation of it), each by its own line
     for (const l of lines) {

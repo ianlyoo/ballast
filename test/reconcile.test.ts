@@ -273,6 +273,14 @@ describe('journal: one mined transaction can settle two of ours', () => {
       assert.deepEqual(j.latest().filter((l) => l.status === 'replaced').map((l) => [l.hash, l.by]), [['0x0a', '0x0c'], ['0x0b', '0x0c']]);
     }
   });
+  it('our owner-confirmed cancellation mined, known only from settling what it cancelled: the receipt is our cancellation', () => {
+    const j = new TxJournal(), base = { chainId: 133, role: 'agent', nonce: 1 };
+    j.add({ ...base, hash: '0x0a', label: 'call 17', status: 'submitted' });
+    j.add({ ...base, hash: '0x0b', label: 'cancel: call 17 (owner-confirmed, nonce 1)', status: 'signed', cancels: '0x0a', raw: '0x01' });
+    j.add({ ...base, hash: '0x0b', label: 'call 17 (cancelled at nonce 1)', status: 'success', gasWei: '9', replaces: '0x0a', replacement: 'cancelled' });
+    assert.deepEqual(j.receipts().map((l) => [l.hash, l.label, l.cancels, l.replaces]), [['0x0b', 'cancel: call 17 (owner-confirmed, nonce 1)', '0x0a', undefined]]);
+    assert.deepEqual(j.latest().filter((l) => l.status === 'replaced').map((l) => [l.hash, l.by, l.replacement]), [['0x0a', '0x0b', 'cancelled']]);
+  });
   it('our own refusal mined at its nonce, which our cancellation of it also had: the receipt is that refusal, not the cancellation\'s replacement', () => {
     for (const cancelFirst of [false, true]) {
       const j = new TxJournal(), base = { chainId: 133, role: 'agent', nonce: 4 };
