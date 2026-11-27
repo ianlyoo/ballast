@@ -4,7 +4,7 @@
 //    funded by the owner. Used on testnet and on a local fork.
 //  - mainnet: a BallastVault on the real HSKSwap WHSK/USDT pool (tested on a mainnet fork; the real run waits
 //    for the owner's gas card).
-import { encodeDeployData, encodeFunctionData, getContractAddress, keccak256, maxUint256, parseTransaction, parseUnits, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type TransactionReceipt } from 'viem';
+import { encodeDeployData, encodeFunctionData, getContractAddress, keccak256, maxUint256, parseTransaction, parseUnits, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Account, type Address, type Hex, type TransactionReceipt, type TransactionSerializable } from 'viem';
 import { erc20Abi, factoryAbi, npmAbi, poolAbi, routerAbi, tokenArtifact, vaultArtifact } from './abi.js';
 import { txLink, type NetworkConfig } from './config.js';
 import { classify, CodedError, type Failure } from './errors.js';
@@ -52,11 +52,14 @@ export class Tx {
   // when the mark a send was priced from expires) is checked by both, immediately before the call, with no
   // await between the check and the call: no signer is asked, and no node first handed a send, after it.
 
-  /// Asks the wallet to sign, checking the deadline right before and again when the signature returns (a
+  /// Asks the key itself to sign, checking the deadline right before and again when the signature returns (a
   /// signature that came back late is discarded: it was never journaled or offered, so it initiated nothing).
-  private async sign(w: { signTransaction: (r: any) => Promise<Hex> }, req: unknown, notAfter?: number): Promise<Hex> {
+  /// The key, not the wallet client: viem's walletClient.signTransaction reads the chain id from the node
+  /// first, a round trip between the check and the key. The chain id signed in is the configured network's.
+  private async sign(account: Account, { account: _a, from: _f, ...req }: Record<string, unknown>, notAfter?: number): Promise<Hex> {
+    if (!account.signTransaction) throw new CodedError('tx:no_local_key');
     if (expired(notAfter)) throw new CodedError('quote:expired');
-    const raw = await w.signTransaction(req);
+    const raw = await account.signTransaction({ ...req, chainId: this.c.net.chainId } as TransactionSerializable);
     if (expired(notAfter)) throw new CodedError('quote:expired');
     return raw;
   }
@@ -74,7 +77,7 @@ export class Tx {
     const nonce = await this.c.pub.getTransactionCount({ address: from, blockTag: 'pending' });
     const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, ...call, nonce } as any);
     const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
-    const raw = await this.sign(w, req, notAfter);
+    const raw = await this.sign(w.account, req, notAfter);
     const hash = keccak256(raw);
     const base = { chainId: this.c.net.chainId, hash, role, label, nonce, from, ...mark, ...(notAfter !== undefined ? { notAfter } : {}) };
     this.journal.add({ ...base, status: 'signed', raw, sentBlock });
@@ -206,7 +209,7 @@ export class Tx {
     const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, to: s.from, value: 0n, nonce: s.nonce, gas: 21_000n,
       maxFeePerGas: s.maxFeePerGas, maxPriorityFeePerGas: s.maxPriorityFeePerGas } as any);
     const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
-    const raw = await this.sign(w, req);
+    const raw = await this.sign(w.account, req);
     const label = `cancel: ${now.label} (owner-confirmed, nonce ${s.nonce})`;
     const base = { chainId: this.c.net.chainId, hash: keccak256(raw), role: s.role, label, nonce: s.nonce, from: s.from, cancels: now.hashes.at(-1) };
     this.journal.add({ ...base, status: 'signed', raw, sentBlock });

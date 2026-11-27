@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { parseTransaction, serializeTransaction, TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
+import { createWalletClient, custom, keccak256, parseTransaction, serializeTransaction, toBytes, TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
 import { refusalOf, TxJournal } from '../src/journal.js';
 import { Tx } from '../src/setup.js';
 import type { Clients } from '../src/wallet.js';
@@ -123,17 +124,25 @@ describe('the deadline is a property of the signer and the first offer: neither 
     assert.deepEqual(found, ['src/setup.ts: sendRawTransaction', 'src/setup.ts: signTransaction'], 'Tx.broadcast (behind offer) and Tx.sign');
   });
   const F = { address: FROM, abi: [{ type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'nonpayable' }], functionName: 'f' } as const;
-  /// A sender on a stub node and wallet whose every step can cost time; records when the signer and the node
-  /// were first called (on the stub clock), and what the journal holds.
-  function rig(cost: { prepare?: number; block?: number; sign?: number; append?: number }, deadlineIn = 30_000) {
+  /// A sender on a stub node and a real viem wallet whose every step can cost time (its own chain-id round trip
+  /// included); records when the key itself and the node were first called (on the stub clock), and what the
+  /// journal holds. The key is a test key derived here; nothing it signs is valid anywhere that matters.
+  function rig(cost: { prepare?: number; block?: number; chainId?: number; sign?: number; append?: number }, deadlineIn = 30_000) {
     let clock = 1_000_000;
     const start = clock, at = { sign: [] as number[], offer: [] as number[] };
     const n = node({ head: 12n, receipts: {}, countAt: () => 5 });
     const pub = { ...n.c.pub, getBlockNumber: async () => { clock += cost.block ?? 0; return 12n; },
       sendRawTransaction: async () => { at.offer.push(clock - start); return OURS; },
       waitForTransactionReceipt: async ({ hash }: any) => ({ transactionHash: hash, blockNumber: 13n, status: 'success', gasUsed: 1n, effectiveGasPrice: 1n }) };
-    const wallet = { account: { address: FROM }, chain: {}, prepareTransactionRequest: async (r: object) => { clock += cost.prepare ?? 0; return r; },
-      signTransaction: async () => { at.sign.push(clock - start); clock += cost.sign ?? 0; return RAW; } };
+    const key = privateKeyToAccount(keccak256(toBytes('reconcile:rig')));
+    const account = { ...key, signTransaction: async (t: any, o?: any) => { at.sign.push(clock - start); clock += cost.sign ?? 0; return key.signTransaction(t, o); } };
+    const chain = { id: 133, name: 'rig', nativeCurrency: { name: 'HSK', symbol: 'HSK', decimals: 18 }, rpcUrls: { default: { http: ['http://rig'] } } } as const;
+    const real = createWalletClient({ account, chain, transport: custom({ request: async ({ method }: any) => {
+      if (method === 'eth_chainId') { clock += cost.chainId ?? 0; return '0x85'; }
+      throw new Error(`rig: no ${method}`);
+    } }) });
+    const wallet = { account, chain, signTransaction: real.signTransaction,
+      prepareTransactionRequest: async (r: object) => { clock += cost.prepare ?? 0; return { ...r, type: 'eip1559', chainId: 133, gas: 50_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n }; } };
     const j = new TxJournal(), add = j.add.bind(j);
     j.add = (l) => { const r = add(l); clock += cost.append ?? 0; return r; };
     const send = async () => {
@@ -152,6 +161,12 @@ describe('the deadline is a property of the signer and the first offer: neither 
     const r = rig({ block: 31_000 });
     assert.equal(await r.send(), 'quote:expired');
     assert.deepEqual([r.at.sign, r.at.offer, r.j.lines()], [[], [], []]);
+  });
+  it('a wallet that reads the chain id before using its key, on a slow node (2 s against 1 s): no round trip between the check and the key', async () => {
+    const r = rig({ chainId: 2_000 }, 1_000);
+    await r.send();
+    assert.ok(r.at.sign.length > 0 && r.at.sign.every((t) => t <= 1_000), `the key was asked at ${r.at.sign} ms, the deadline 1000 ms`);
+    assert.ok(r.at.offer.every((t) => t <= 1_000));
   });
   it('a signer that returns after the deadline: its signature is discarded, never journaled or offered', async () => {
     const r = rig({ sign: 31_000 });
@@ -181,8 +196,8 @@ describe('recovery spends no fee and picks no wallet on its own; a stuck send is
     const n = node({ head: 12n, receipts: {}, countAt: () => 5 });
     const pub = o.offer ? { ...n.c.pub, sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: Hex }) => { n.calls.rebroadcast.push(serializedTransaction); return o.offer!(serializedTransaction); } } : n.c.pub;
     const asked: any[] = [];
-    const wallet = { account: { address: o.signer ?? FROM }, chain: {}, prepareTransactionRequest: async (r: any) => r,
-      signTransaction: async (r: any) => { asked.push(r); return serializeTransaction({ ...r, chainId: 133, type: 'eip1559' }, { r: `0x${'03'.repeat(32)}`, s: `0x${'04'.repeat(32)}`, yParity: 0 }); } };
+    const account = { address: o.signer ?? FROM, signTransaction: async (r: any) => { asked.push(r); return serializeTransaction({ ...r, chainId: 133, type: 'eip1559' }, { r: `0x${'03'.repeat(32)}`, s: `0x${'04'.repeat(32)}`, yParity: 0 }); } };
+    const wallet = { account, chain: {}, prepareTransactionRequest: async (r: any) => r };
     const tx = new Tx({ net: { chainId: 133 }, pub, wallet: async () => wallet } as unknown as Clients, true, j, 5);
     return { j, n, asked, tx };
   };

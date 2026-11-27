@@ -91,10 +91,9 @@ describe('desk: the price a decision acts on', () => {
     let clock = T0;
     const signedAt: number[] = [], offered: number[] = [];
     const feed = { next: async () => ({ price: 0.08, source: 'test', at: clock / 1000 }) };
-    const account = { address: '0x00000000000000000000000000000000000000f1' };
+    const account = { address: '0x00000000000000000000000000000000000000f1', signTransaction: async () => { signedAt.push(clock); return '0xc0'; } };
     const c = { net: { chainId: 133, name: 'fork' }, account: async () => account,
-      wallet: async () => ({ account, chain: {}, prepareTransactionRequest: async (r: object) => { clock += 31_000; return r; },
-        signTransaction: async () => { signedAt.push(clock); return '0xc0'; } }),
+      wallet: async () => ({ account, chain: {}, prepareTransactionRequest: async (r: object) => { clock += 31_000; return r; } }),
       pub: { simulateContract: async () => ({}), getBlockNumber: async () => 1n, getTransactionCount: async () => 1,
         sendRawTransaction: async () => { offered.push(clock); return '0x01'; } } } as unknown as Clients;
     const desk = new Desk(c, { vault: '0x00000000000000000000000000000000000000a1', hskIsToken0: false }, feed,
