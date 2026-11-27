@@ -65,7 +65,7 @@ async function once() {
     : `gap ${Math.abs(gapBps)} bps beats fee + buffer; an inventory trade (${side}, ${SIZE_USD} USDT, fee included) marks ${execEdgeUsd >= 0 ? "+" : ""}${execEdgeUsd.toFixed(3)} USDT at the exchange price, against gas ${gasUsd.toFixed(4)} USDT`;
   const row = {
     t: new Date().toISOString(), chainId: 177, block: Number(block.number), blockTime: Number(block.timestamp), pool,
-    exchange: { price: q.price, sources: q.sources, at: q.at },
+    exchange: { price: q.price, source: q.source, bid: q.bid, ask: q.ask, at: q.at },
     pool_: { spot, spotTick: slot0[1], twapTick, twap: usdAt(twapTick), liquidity: liquidity.toString(), feeBps },
     atSize: { usd: SIZE_USD, buyPx, sellPx, gasUnits: Number(buy.gas), gasPriceGwei: Number(gasPrice) / 1e9, gasUsd },
     gapBps, edgeBps, decision, why,

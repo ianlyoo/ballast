@@ -53,7 +53,7 @@ The position NFT is not burned on close; it stays as the record.
 
 | Track 1 asks for… | Where in Ballast |
 |---|---|
-| monitor markets | `src/market.ts`: live HashKey Global and Gate prices (median; refuses if they disagree by more than 1%) |
+| monitor markets | `src/market.ts`: one exchange feed, the Gate HSK/USDT order-book mid, stamped with the exchange's own time; refused when older than 30 s, idle, crossed or wider than 2%, and then the desk holds |
 | analyze on‑chain data | `src/desk.ts`: pool `slot0`, the vault's TWAP (`observe`), position liquidity, fees owed (simulated `collect`); `scripts/mainnet-watch.ts`: the real mainnet pool, quoted at size through QuoterV2 |
 | identify signals | `src/policy.ts`: pool‑vs‑exchange gap against fee + buffer, range drift, loss against holding, the gas reserve |
 | execute orders autonomously | `src/desk.ts` calls `vault.rebalance` (close → inventory trade → mint), `pullLiquidity` and `exitSwap` through the real HSKSwap position manager and router |
@@ -188,6 +188,6 @@ Built during the hackathon (from 27 Nov 2026) by Youngin Yoo (`ianlyoo`) with AI
 - [viem](https://viem.sh) (MIT); [OpenZeppelin Contracts](https://openzeppelin.com/contracts) 5 (MIT): SafeERC20, ReentrancyGuard.
 - Uniswap v4‑core `TickMath`, `BitMath` and `CustomRevert` (each file MIT per its SPDX header; the v4‑core package as a whole is BUSL‑1.1, and no other file from it is used).
 - Hardhat (MIT), tsx (MIT), TypeScript (Apache‑2.0).
-- Data: HashKey Global and Gate public market APIs; HSK Chain mainnet and testnet public RPCs.
+- Data: Gate public market API (order book; 4-hour closes for the demo path); HSK Chain mainnet and testnet public RPCs.
 
 Ballast itself: MIT.

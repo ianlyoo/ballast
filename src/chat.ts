@@ -10,6 +10,7 @@ import type { Desk } from './desk.js';
 import { CodedError } from './errors.js';
 import { LIMITS, within } from './settings.js';
 import type { Intent, IntentParser } from './intent.js';
+import { isFresh, MAX_QUOTE_AGE_S, utc, type FairQuote } from './market.js';
 import type { Mandate } from './policy.js';
 import { tickForUsdPrice } from './policy.js';
 import type { Tx, TxRecord, World } from './setup.js';
@@ -27,8 +28,9 @@ const pct = (x: number) => `${x >= 0 ? '+' : ''}${x.toFixed(2)}%`;
 export class Chat {
   private pending = new Map<string, PendingAction>();
   private V = vaultArtifact().abi;
+  /// `price` gives a fresh exchange quote or throws (live: the desk's feed; replay: the step's price).
   constructor(private c: Clients, private tx: Tx, private desk: Desk, private w: World, public parser: IntentParser,
-    private now: () => number = Date.now) {}
+    private price: () => Promise<FairQuote>, private now: () => number = Date.now) {}
 
   private async mandate(): Promise<Mandate> {
     return (await this.c.pub.readContract({ address: this.w.vault, abi: this.V, functionName: 'getMandate' })) as Mandate;
@@ -38,14 +40,24 @@ export class Chat {
     return this.tx.send('owner', label, { address: this.w.vault, abi: this.V, functionName, args });
   }
 
-  async handle(session: string, text: string, fair: number): Promise<ChatReply> {
+  async handle(session: string, text: string): Promise<ChatReply> {
     const parsed = await this.parser.parseChat(text);
-    const r = await this.respond(session, parsed.intent, fair);
+    const r = await this.respond(session, parsed.intent);
     this.desk.ledger.add({ kind: 'chat', reason: `user: ${text}`, facts: { intent: parsed.intent, parsedBy: parsed.by, parseNote: parsed.note, reply: r.reply, pending: r.pending?.summary } });
     return { ...r, parsedBy: parsed.by };
   }
 
-  private async respond(session: string, intent: Intent, fair: number): Promise<ChatReply> {
+  /// A fresh quote, or the reply that says why there is none (nothing price-dependent runs on a stale one).
+  private async fresh(intent: Intent): Promise<FairQuote | ChatReply> {
+    try {
+      const q = await this.price();
+      if (isFresh(q)) return q;
+    } catch { /* reported below */ }
+    const last = this.desk.lastQuote;
+    return { intent, reply: `No exchange price newer than ${MAX_QUOTE_AGE_S}s right now${last ? ` (the last was ${last.price} at ${utc(last)})` : ''}, so I will not price this. Try again shortly.` };
+  }
+
+  private async respond(session: string, intent: Intent): Promise<ChatReply> {
     const s = this.desk.settings;
     switch (intent.kind) {
       case 'settings': {
@@ -62,13 +74,16 @@ export class Chat {
         return { intent, reply: [done.length ? `Done: ${done.join(', ')}. Applies from the next tick.` : '', refused.length ? `Not changed: ${refused.join('; ')}.` : ''].filter(Boolean).join(' ') };
       }
       case 'stopBand': {
+        const q = await this.fresh(intent);
+        if (!('price' in q)) return q;
+        const fair = q.price;
         const m = await this.mandate();
         const st = { hskIsToken0: this.w.hskIsToken0, dec0: this.w.dec0, dec1: this.w.dec1 };
         const lo = fair * (1 - intent.lowerPct / 100), hi = fair * (1 + intent.upperPct / 100);
         const a = tickForUsdPrice(st, lo), b = tickForUsdPrice(st, hi);
         const next = { ...m, stopLower: Math.min(a, b), stopUpper: Math.max(a, b) };
         const looser = next.stopLower < m.stopLower || next.stopUpper > m.stopUpper;
-        const summary = `Set the on-chain stop band to ${lo.toFixed(5)}–${hi.toFixed(5)} USDT/HSK (−${intent.lowerPct}% / +${intent.upperPct}% from ${fair.toFixed(5)})${looser ? ' — this LOOSENS the stop' : ''}.`;
+        const summary = `Set the vault's stop band (executed by a keeper) to ${lo.toFixed(5)}–${hi.toFixed(5)} USDT/HSK (−${intent.lowerPct}% / +${intent.upperPct}% from ${fair.toFixed(5)}, ${q.source} at ${utc(q)})${looser ? ' — this LOOSENS the stop' : ''}.`;
         // `next` keeps every other limit as read now, so it is only signed if the mandate is still exactly this one
         const seen = json(m);
         const check = async () => { if (json(await this.mandate()) !== seen) throw new CodedError('mandate_changed'); };
@@ -94,7 +109,10 @@ export class Chat {
         return { intent, reply: last ? `Last decision (${last.kind}, ${last.t.slice(11, 19)} UTC): ${last.reason}${last.txs?.length ? ` Receipts: ${last.txs.map((t) => t.link).join(' ')}` : ''}` : 'No decision yet.' };
       }
       case 'status': {
-        const snap = await this.desk.snapshot(fair);
+        const q = await this.fresh(intent);
+        if (!('price' in q)) return q;
+        const fair = q.price;
+        const snap = await this.desk.snapshot(fair, q.at);
         const st = snap.state, d0 = 10 ** st.dec0, d1 = 10 ** st.dec1;
         const hsk = (x0: bigint, x1: bigint) => (this.w.hskIsToken0 ? Number(x0) / d0 : Number(x1) / d1);
         const usdt = (x0: bigint, x1: bigint) => (this.w.hskIsToken0 ? Number(x1) / d1 : Number(x0) / d0);

@@ -3,7 +3,7 @@ import { keccak256, toBytes, type Address, type Hex } from 'viem';
 import { erc20Abi, npmAbi, poolAbi, vaultArtifact } from './abi.js';
 import { type NetworkConfig } from './config.js';
 import { Ledger, type Pnl } from './ledger.js';
-import type { FairFeed } from './market.js';
+import { utc, type FairFeed, type FairQuote } from './market.js';
 import { decide, type Action, type DeskState, type Mandate, type Settings } from './policy.js';
 import { amountsForLiquidity, priceFromSqrt, sqrtPriceAtTick } from './v3math.js';
 import type { Clients } from './wallet.js';
@@ -32,8 +32,17 @@ type Sent = { label: string; hash: string; link: string; gasWei: string };
 
 export class Desk {
   private vaultAbi = vaultArtifact().abi;
+  /// The last quote the feed gave, with the exchange's own time (marks between ticks carry that time).
+  lastQuote: FairQuote | null = null;
   constructor(private c: Clients, public cfg: DeskConfig, public feed: FairFeed, public ledger: Ledger, public settings: Settings, private tx: Tx,
     private store?: SettingsStore) {}
+
+  /// A new quote from the feed; it refuses one that is stale or malformed (market.ts).
+  async quote(): Promise<FairQuote> {
+    const q = await this.feed.next();
+    this.lastQuote = q;
+    return q;
+  }
 
   /// The only way settings change: checked whole, applied, and saved (when the desk has a store) at once.
   applySettings(next: Settings): void {
@@ -124,10 +133,15 @@ export class Desk {
       const action: Action = { kind: 'hold', reason: `Waiting: ${open.length} sent transaction(s) still without a receipt (${open.map((l) => l.hash.slice(0, 10)).join(', ')}); not sending another.`, facts: { pending: open.map((l) => l.hash) } };
       return { action, entry: this.ledger.add({ kind: 'hold', reason: action.reason, facts: action.facts }) };
     }
-    const q = await this.feed.next();
+    let q: FairQuote;
+    try { q = await this.quote(); } catch (e) {
+      const code = classify(e).code, last = this.lastQuote;
+      const action: Action = { kind: 'hold', reason: `No fresh exchange price (${code})${last ? `; the last was ${last.price} at ${utc(last)}` : ''}. Not acting on it; the vault's band stop does not depend on this price.`, facts: { error: code } };
+      return { action, entry: this.ledger.add({ kind: 'hold', reason: action.reason, facts: action.facts }) };
+    }
     const snap = await this.snapshot(q.price, q.at);
     let action = decide(snap.state, this.settings);
-    const note = { at: q.at, fair: q.price, sources: q.sources, action: action.kind, reason: action.reason, facts: action.facts };
+    const note = { at: q.at, fair: q.price, source: q.source, bid: q.bid, ask: q.ask, action: action.kind, reason: action.reason, facts: action.facts };
     const noteHash = keccak256(toBytes(JSON.stringify(note, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))));
     const txs: Sent[] = [];
     let reason: string | undefined, error: string | undefined;
@@ -138,7 +152,7 @@ export class Desk {
     const nav = after ? (({ state: _s, tokenId: _t, fees: _f, ...n }) => n)(after) : undefined;
     const entry = this.ledger.add({
       kind: action.kind, reason: `${reason ?? action.reason}${error ? ` Interrupted: ${error}.` : ''}`, noteHash, txs, nav,
-      facts: { ...action.facts, sources: q.sources, ...(error ? { error } : {}) },
+      facts: { ...action.facts, quote: q, ...(error ? { error } : {}) },
     });
     if (error) throw new CodedError(error);
     return { action, entry };

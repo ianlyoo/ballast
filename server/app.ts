@@ -20,10 +20,10 @@ export interface DeskApi {
 }
 
 /// The desk's chat behind the HTTP surface. `exclusive` serialises everything that may sign with the loop's ticks.
-export function chatApi(chat: Chat, o: { state(session: string): Promise<unknown>; fair(): number; exclusive<T>(f: () => Promise<T>): Promise<T> }): DeskApi {
+export function chatApi(chat: Chat, o: { state(session: string): Promise<unknown>; exclusive<T>(f: () => Promise<T>): Promise<T> }): DeskApi {
   return {
     state: (sid) => o.state(sid),
-    chat: (sid, text) => o.exclusive(() => chat.handle(sid, text, o.fair())),
+    chat: (sid, text) => o.exclusive(() => chat.handle(sid, text)),
     confirm: async (sid, id, digest) => {
       const txs = await o.exclusive(() => chat.confirm(sid, id, digest));
       return { txs: txs.map((t) => ({ label: t.label, link: t.link })) };

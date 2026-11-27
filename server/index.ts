@@ -15,7 +15,8 @@ import { Desk, type Snapshot } from '../src/desk.js';
 import { parserFromEnv } from '../src/intent.js';
 import { TxJournal } from '../src/journal.js';
 import { Ledger } from '../src/ledger.js';
-import { LiveFeed, ReplayFeed, type FairFeed } from '../src/market.js';
+import { ageOf, isFresh, LiveFeed, ReplayFeed, type FairFeed } from '../src/market.js';
+import { CodedError } from '../src/errors.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
 import { Tx, type World } from '../src/setup.js';
 import { SettingsStore } from '../src/settings.js';
@@ -40,9 +41,10 @@ const saved = store.load();
 console.log(saved ? `settings restored from ${store.file}` : 'no saved settings for this vault: defaults');
 const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
   feed, ledger, saved ?? { ...DEFAULT_SETTINGS }, tx, store);
-const chat = new Chat(c, tx, desk, w, await parserFromEnv());
+// chat prices band changes and status at a quote fetched for the purpose (live); a replay has only its current step
+const chat = new Chat(c, tx, desk, w, await parserFromEnv(),
+  feed instanceof LiveFeed ? () => desk.quote() : async () => { if (!desk.lastQuote) throw new CodedError('feed:none'); return desk.lastQuote; });
 
-let fair = w.startFair;
 let last: Snapshot | null = null;
 let busy = false; // one on-chain actor at a time: the loop and the chat never send concurrently
 
@@ -56,7 +58,6 @@ async function loop() {
   try {
     await exclusive(async () => {
       const r = await desk.tick();
-      fair = r.entry.nav?.fair ?? fair;
       console.log(`[tick] ${r.action.kind}: ${r.entry.reason}`);
     });
   } catch (e) {
@@ -74,24 +75,26 @@ const usdRange = (lo: number, hi: number) => {
 };
 
 async function state(session: string) {
-  last = await desk.snapshot(fair);
+  const base = { network: net.name, chainId: net.chainId, links: { vault: addressLink(net, w.vault), pool: addressLink(net, w.pool), explorer: net.explorer },
+    vault: w.vault, pool: w.pool, agent: w.agent, settings: desk.settings, chatModel: chat.parser.model, pending: chat.pendingFor(session),
+    log: ledger.all().slice(-60).reverse() };
+  const q = desk.lastQuote;
+  if (!q) return { ...base, noPrice: true }; // no mark without an exchange price; nothing is stamped as current
+  // the mark carries the quote's own time and age; the page labels it stale past the limit
+  last = await desk.snapshot(q.price, q.at);
   const s = last.state;
   const m = s.mandate as Mandate;
   const [stopLo, stopHi] = usdRange(m.stopLower, m.stopUpper);
   const pos = s.position ? usdRange(s.position.tickLower, s.position.tickUpper) : null;
   return {
-    network: net.name, chainId: net.chainId,
-    links: { vault: addressLink(net, w.vault), pool: addressLink(net, w.pool), explorer: net.explorer },
-    vault: w.vault, pool: w.pool, agent: w.agent,
-    fair: s.fair, poolPrice: s.poolPrice,
+    ...base,
+    fair: s.fair, poolPrice: s.poolPrice, priceSource: q.source, priceAgeSec: Math.round(ageOf(q)), priceFresh: isFresh(q),
     priceAt: last.priceAt, navUsd: last.navUsd, principalUsd: last.principalUsd, feesUsd: last.feesUsd, gasUsd: last.gasUsd,
     startUsd: last.startUsd, holdUsd: last.holdUsd, vsHoldUsd: last.vsHoldUsd, vsHoldPct: last.vsHoldPct, vsStartUsd: last.vsStartUsd,
     position: pos && { lo: pos[0], hi: pos[1], inRange: s.fair >= pos[0] && s.fair <= pos[1] },
     stopBand: { lo: stopLo, hi: stopHi },
-    stopped: s.stopped, paused: s.paused, settings: desk.settings, chatModel: chat.parser.model,
+    stopped: s.stopped, paused: s.paused,
     mandate: { minIntervalSec: m.minInterval, twapWindowSec: m.twapWindow, maxSpotTwapGapTicks: m.maxSpotTwapGap, maxSwapMoveTicks: m.maxSwapMove },
-    pending: chat.pendingFor(session),
-    log: ledger.all().slice(-60).reverse(),
   };
 }
 
@@ -99,7 +102,7 @@ const port = Number(process.env.PORT ?? 8787);
 const home = process.env.BALLAST_HOME ?? '.ballast';
 const loginFile = join(home, 'login-url');
 mkdirSync(home, { recursive: true, mode: 0o700 });
-const app = createApp(chatApi(chat, { state, fair: () => fair, exclusive }), {
+const app = createApp(chatApi(chat, { state, exclusive }), {
   port,
   page: () => readFileSync(join(here, 'public', 'index.html'), 'utf8'),
   onLoginLink: (url) => { writeFileSync(loginFile, url + '\n', { mode: 0o600 }); chmodSync(loginFile, 0o600); },

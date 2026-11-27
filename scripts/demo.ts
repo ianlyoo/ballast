@@ -19,7 +19,7 @@ import { parserFromEnv } from '../src/intent.js';
 import { keeperCheck } from '../src/keeper.js';
 import { TxJournal } from '../src/journal.js';
 import { Ledger } from '../src/ledger.js';
-import { ReplayFeed } from '../src/market.js';
+import { ReplayFeed, replayQuote } from '../src/market.js';
 import { DEFAULT_SETTINGS } from '../src/policy.js';
 import { DEMO_DEFAULTS, Tx, deployDemo, takerMoveTo, takerReplay, type TxRecord, type World } from '../src/setup.js';
 import { SettingsStore } from '../src/settings.js';
@@ -66,7 +66,8 @@ await pass(wait); // the new pool's TWAP needs one full window of history before
 const feed = new ReplayFeed(path.steps);
 const desk = new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) }, startFair: w.startFair },
   feed, ledger, { ...DEFAULT_SETTINGS }, tx, new SettingsStore(`${runDir}/settings.json`, net.chainId, w.vault)); // the server resumes from it
-const chat = new Chat(c, tx, desk, w, await parserFromEnv());
+let stepPrice = path.steps[0].price;
+const chat = new Chat(c, tx, desk, w, await parserFromEnv(), async () => replayQuote(stepPrice)); // chat prices at the step's quote
 let beforeStress: Snapshot | null = null;
 let outageNoted = false;
 let flow = 0; // next swap of the mainnet tape
@@ -86,6 +87,7 @@ const noRebalance = (o: Partial<Record<string, unknown>>) => ({
 console.log(`\n2. Replaying ${path.steps.length} steps; the pool's flow is ${tape.excerpt.swaps.length} real mainnet swaps (blocks ${tape.excerpt.fromBlock}–${tape.excerpt.toBlock})`);
 for (let i = 0; i < path.steps.length; i++) {
   const s = path.steps[i];
+  stepPrice = s.price;
   console.log(`\n— step ${i + 1}/${path.steps.length}: ${s.price} USDT/HSK · ${s.label}`);
   const mark = tx.log.length;
   if (i > 0 && !s.lag) await takerMoveTo(c, tx, w, s.price, 'market: other traders move the pool to the exchange price');
@@ -98,11 +100,11 @@ for (let i = 0; i < path.steps.length; i++) {
   if (s.chat) {
     for (const said of [s.chat].flat()) {
       console.log(`  owner says: "${said}"`);
-      const r = await chat.handle('demo-owner', said, s.price);
+      const r = await chat.handle('demo-owner', said);
       console.log(`  desk [parsed by ${r.parsedBy}]: ${r.reply}`);
       if (r.pending) { await chat.confirm('demo-owner', r.pending.id, r.pending.digest); console.log('  owner confirmed; signed on chain'); }
     }
-    const st = await chat.handle('demo-owner', 'How am I doing against just holding?', s.price);
+    const st = await chat.handle('demo-owner', 'How am I doing against just holding?');
     console.log(`  desk [parsed by ${st.parsedBy}]: ${st.reply}`);
     // the vault, not the prompt, holds the limits: a range narrower than the mandate is refused on chain
     const spot = (await c.pub.readContract({ address: w.pool, abi: poolAbi, functionName: 'slot0' }))[1];

@@ -14,6 +14,7 @@ import { Desk } from '../src/desk.js';
 import { SettingsStore } from '../src/settings.js';
 import { RulesParser, type Parsed } from '../src/intent.js';
 import { Ledger } from '../src/ledger.js';
+import { replayQuote, type FairQuote } from '../src/market.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
 import type { Tx, World } from '../src/setup.js';
 import type { Clients } from '../src/wallet.js';
@@ -47,8 +48,9 @@ function harness(settingsFile = join(mkdtempSync(join(tmpdir(), 'ballast-set-'))
   const desk = new Desk(c, { vault: W.vault, hskIsToken0: true, start: { amount0: 0n, amount1: 0n }, startFair: 0.08 }, null as never,
     new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-srv-')), 'l.jsonl')), store.load() ?? { ...DEFAULT_SETTINGS }, tx, store);
   const parser = new SpyParser();
-  const chat = new Chat(c, tx, desk, W, parser, () => now);
-  return { sends, desk, parser, chat, settingsFile, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
+  let quote: FairQuote = replayQuote(0.08);
+  const chat = new Chat(c, tx, desk, W, parser, async () => quote, () => now);
+  return { sends, desk, parser, chat, settingsFile, setQuote: (q: FairQuote) => { quote = q; }, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
 }
 
 type Res = { status: number; body: any; headers: Record<string, string | string[] | undefined> };
@@ -91,7 +93,7 @@ describe('desk server: owner-signing boundary', () => {
   beforeEach(() => {
     h = harness();
     server.removeAllListeners('request');
-    const app = createApp(chatApi(h.chat, { state: async (sid) => ({ pending: h.chat.pendingFor(sid) }), fair: () => 0.08, exclusive: (f) => f() }),
+    const app = createApp(chatApi(h.chat, { state: async (sid) => ({ pending: h.chat.pendingFor(sid) }), exclusive: (f) => f() }),
       { port, page: () => '<html></html>', onLoginLink: (u) => { loginUrl = u; } });
     server.on('request', app.handler);
   });
@@ -209,6 +211,16 @@ describe('desk server: owner-signing boundary', () => {
     const bad = await post('/api/chat', trusted(a), { text: 'Set my loss limit to 50%' });
     assert.match(bad.body.reply, /Not changed/);
     assert.equal(harness(h.settingsFile).desk.settings.lossLimitPct, 1, 'a refused change is not saved');
+  });
+
+  it('a stop band is not priced from a stale exchange quote', async () => {
+    const a = await login();
+    h.setQuote({ ...replayQuote(0.08), at: Math.floor(Date.now() / 1000) - 120 });
+    const r = await post('/api/chat', trusted(a), { text: 'Set my stop 8% below and 25% above' });
+    assert.match(r.body.reply, /No exchange price newer than 30s/);
+    assert.equal(r.body.pending, undefined, 'nothing to confirm');
+    h.setQuote(replayQuote(0.08));
+    assert.ok((await post('/api/chat', trusted(a), { text: 'Set my stop 8% below and 25% above' })).body.pending, 'fresh again: previewed');
   });
 
   it('a server failure answers with a code, never upstream text', async () => {

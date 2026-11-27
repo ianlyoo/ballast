@@ -138,9 +138,10 @@ function bar(s) {
 async function refresh() {
   let s; try { s = await (await fetch('/api/state')).json(); } catch { return; }
   if (s.error) return;
+  if (s.noPrice) { $('nav').textContent = '—'; $('split').textContent = 'no exchange price yet: nothing is valued until the first quote'; return; }
   $('net').replaceChildren('HSK Chain ' + s.network + ' (' + s.chainId + ') · ', el('a', { href: s.links.vault, target: '_blank' }, 'vault ↗'), ' · ', el('a', { href: s.links.pool, target: '_blank' }, 'HSKSwap pool ↗'), ' · chat model: ' + s.chatModel);
   const at = new Date(s.priceAt * 1000).toLocaleTimeString('en-GB');
-  $('nav').textContent = usd(s.navUsd); $('split').textContent = `principal ${usd(s.principalUsd)} + fees ${usd(s.feesUsd)} · at ${s.fair.toFixed(5)}, ${at}`;
+  $('nav').textContent = usd(s.navUsd); $('split').textContent = `principal ${usd(s.principalUsd)} + fees ${usd(s.feesUsd)} · at ${s.fair.toFixed(5)} (${s.priceSource}, ${at}${s.priceFresh ? '' : `, STALE: ${s.priceAgeSec}s old`})`;
   $('hold').textContent = `holding ${usd(s.holdUsd)} · start ${usd(s.startUsd)} (${sgn(s.vsStartUsd)}) · gas ${(s.gasUsd / s.fair).toFixed(5)} HSK`;
   $('vs').textContent = sgn(s.vsHoldUsd) + ' (' + pct(s.vsHoldPct) + ')'; $('vs').className = 'v ' + (s.vsHoldPct >= 0 ? 'good' : 'bad');
   $('fees').textContent = usd(s.feesUsd);
