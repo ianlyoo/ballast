@@ -121,9 +121,7 @@ export class Desk {
     const feesUsd = usd(earned0 + owed0, earned1 + owed1);
     // capital: every flow at the price it was valued at; one not yet valued (since the last tick) at this price
     const flowUsd = (price: number, d: Counters) => at(price)(d.deposited0, d.deposited1) - at(price)(d.withdrawn0, d.withdrawn1);
-    const capitalUsd = this.flows.flows().reduce((a, f) => a + flowUsd(f.price, {
-      deposited0: BigInt(f.delta.deposited0), deposited1: BigInt(f.delta.deposited1), withdrawn0: BigInt(f.delta.withdrawn0), withdrawn1: BigInt(f.delta.withdrawn1),
-    }), 0) + flowUsd(fair, this.flows.unseen(counters));
+    const capitalUsd = this.flows.capitalUsd(counters, Number(blockNumber), fair, flowUsd);
     // hold: the owner's wealth had he never deposited = net tokens in, at this price (a withdrawal moves both sides alike)
     const holdUsd = usd(d0 - w0, d1 - w1);
     const gasUsd = (Number(this.gasWeiSpent(blockNumber)) / 1e18) * fair; // HSK gas valued at the same price

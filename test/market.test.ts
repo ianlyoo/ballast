@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Desk } from '../src/desk.js';
-import { NO_FLOWS } from '../src/flows.js';
+import { FlowBook, NO_FLOWS } from '../src/flows.js';
 import { Ledger } from '../src/ledger.js';
 import { isFresh, MAX_QUOTE_AGE_S, quoteFromBook, type FairQuote } from '../src/market.js';
 import { DEFAULT_SETTINGS, tickForUsdPrice } from '../src/policy.js';
@@ -82,5 +82,22 @@ describe('desk: the price a decision acts on', () => {
     assert.equal(action.kind, 'hold');
     assert.match(action.reason, /aged past 30s/);
     assert.deepEqual(r.sends, []);
+  });
+});
+
+describe('flows: a mark counts only what had happened by its block', () => {
+  const value = (price: number, d: { deposited0: bigint; withdrawn0: bigint }) => price * Number(d.deposited0 - d.withdrawn0);
+  it('a deposit first recorded at block 101 is not capital in a mark pinned to block 100', () => {
+    const book = new FlowBook(undefined, 133, '0xa1');
+    const after = { ...NO_FLOWS, deposited0: 1n };
+    assert.ok(book.record(after, 101, 2, 0), 'a later tick values the deposit at $2');
+    assert.equal(book.capitalUsd(NO_FLOWS, 100, 1, value), 0, 'the earlier mark (counters at block 100, price $1) has no capital');
+    assert.equal(book.capitalUsd(after, 101, 1, value), 2, 'the mark at block 101 has it, at the price it was valued at');
+  });
+  it('a mark older than the newest flow records nothing, so no flow is valued twice', () => {
+    const book = new FlowBook(undefined, 133, '0xa1');
+    book.record({ ...NO_FLOWS, deposited0: 3n }, 101, 2, 0); // deposits at blocks 99 and 101, first seen together
+    assert.equal(book.record({ ...NO_FLOWS, deposited0: 1n }, 100, 1, 0), null);
+    assert.deepEqual(book.seen(), { ...NO_FLOWS, deposited0: 3n });
   });
 });
