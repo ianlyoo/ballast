@@ -4,6 +4,9 @@
 //   FORK_CHAIN=177 RPC_URL=http://127.0.0.1:8546 npx tsx --test test/mainnet-fork.test.ts
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { before, describe, it } from 'node:test';
 import { maxUint256, parseEther, parseEventLogs, type Address } from 'viem';
 import { erc20Abi, npmAbi, poolAbi, routerAbi, vaultArtifact } from '../src/abi.js';
@@ -30,7 +33,7 @@ const bal = (t: Address, who: Address) => read<bigint>(t, erc20Abi, 'balanceOf',
 describe('mainnet fork: Ballast on the real HSKSwap WHSK/USDT pool', () => {
   before(async () => {
     assert.equal(await c.pub.getChainId(), 177);
-    const out = execFileSync('npx', ['tsx', 'scripts/deploy-mainnet.ts'], { env: { ...process.env, BALLAST_NETWORK: 'fork', STDIN_SECRETS: 'seed' }, input: `${TEST_SEED}\n`, encoding: 'utf8' });
+    const out = execFileSync('npx', ['tsx', 'scripts/deploy-mainnet.ts'], { env: { ...process.env, BALLAST_NETWORK: 'fork', STDIN_SECRETS: 'seed', DEPLOY_JOURNAL: join(mkdtempSync(join(tmpdir(), 'ballast-deploy-')), 'journal.jsonl') }, input: `${TEST_SEED}\n`, encoding: 'utf8' });
     vault = out.match(/vault (0x[0-9a-fA-F]{40})/)![1] as Address;
   });
 
