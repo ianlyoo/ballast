@@ -91,13 +91,13 @@ export class Tx {
       gasUsed: rc.gasUsed.toString(), gasWei: (rc.gasUsed * rc.effectiveGasPrice).toString(), block: rc.blockNumber.toString(), ...extra });
   }
 
-  /// Our transaction lost its nonce to `mined`: both are journaled (ours as replaced, pointing at the one that
-  /// mined; that one with its own receipt and gas). Returns how it relates to ours.
+  /// Our transaction lost its nonce to `mined`: one journal line, the mined one's receipt and gas pointing back at
+  /// ours (`replaces`, `replacement`). That single append settles both; the journal shows ours as replaced by it.
   private settleReplaced(ours: JournalLine, mined: Mined, rc: TransactionReceipt): ReturnType<typeof replacementKind> {
     const sent = ours.raw ? parseTransaction(ours.raw as Hex) : {};
     const kind = replacementKind(sent as any, mined);
-    this.journal.add({ chainId: ours.chainId, hash: ours.hash, role: ours.role, label: ours.label, status: 'replaced', by: mined.hash, replacement: kind });
-    this.settle({ hash: mined.hash, role: ours.role, label: `${ours.label} (${kind} at nonce ${mined.nonce})` }, rc, { nonce: mined.nonce, from: mined.from, replaces: ours.hash });
+    this.settle({ hash: mined.hash, role: ours.role, label: `${ours.label} (${kind} at nonce ${mined.nonce})` }, rc,
+      { nonce: mined.nonce, from: mined.from, replaces: ours.hash, replacement: kind });
     return kind;
   }
 

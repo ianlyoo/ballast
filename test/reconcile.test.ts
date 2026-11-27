@@ -69,3 +69,19 @@ describe('reconcile: a replacement is found however late it mined', () => {
     assert.equal(j.gasWei(133, ['agent']), 30n);
   });
 });
+
+describe('reconcile: a replacement is settled by one durable write', () => {
+  it('one appended line settles ours as replaced and books the mined fee once (a crash cannot fall between two writes)', async () => {
+    const j = journalWith(5, 10n);
+    const n = node({ head: 12n, receipts: { [THEIRS]: { gas: 30n, block: 11n } }, countAt: (b) => (b >= 11n ? 6 : 5), blocks: { 11: [{ hash: THEIRS, nonce: 5 }] } });
+    const before = j.lines().length;
+    await new Tx(n.c, true, j).reconcile();
+    assert.equal(j.lines().length - before, 1, 'one line written');
+    // what a restart reads from that one line
+    assert.deepEqual(j.pending(133), []);
+    const ours = j.latest().find((l) => l.hash === OURS)!, theirs = j.latest().find((l) => l.hash === THEIRS)!;
+    assert.deepEqual([ours.status, ours.by, ours.replacement], ['replaced', THEIRS, 'cancelled']);
+    assert.deepEqual([theirs.status, theirs.replaces], ['success', OURS]);
+    assert.equal(j.gasWei(133, ['agent']), 30n);
+  });
+});

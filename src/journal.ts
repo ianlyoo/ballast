@@ -17,7 +17,7 @@ export interface JournalLine {
   refusal?: string; // the decoded refusal a deliberately refused order was expected to hit
   raw?: string; sentBlock?: string; // signed: the bytes that were broadcast, and the block they were signed at
   by?: string; replacement?: 'repriced' | 'cancelled' | 'replaced'; // replaced: what mined at its nonce instead
-  replaces?: string; // the line for that transaction points back at ours
+  replaces?: string; // a mined transaction that took another's nonce points back at it (with `replacement`)
 }
 
 const read = (f: string): JournalLine[] => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -36,12 +36,18 @@ export class TxJournal {
 
   lines(): JournalLine[] { return [...this.history.flatMap(read), ...(this.file ? read(this.file) : this.mem)]; }
 
-  /// The last word on each transaction, by chain and hash (a settled line supersedes its submission).
+  /// The last word on each transaction, by chain and hash (a settled line supersedes its submission). A mined
+  /// line that `replaces` another settles that one too, as replaced by it: one append records both.
   latest(): JournalLine[] {
     const m = new Map<string, JournalLine>();
     for (const l of this.lines()) {
       const prev = m.get(key(l));
       m.set(key(l), prev && UNSETTLED.includes(l.status) && !UNSETTLED.includes(prev.status) ? prev : { ...prev, ...l });
+    }
+    for (const l of [...m.values()]) {
+      if (!l.replaces || UNSETTLED.includes(l.status)) continue;
+      const k = key({ chainId: l.chainId, hash: l.replaces }), orig = m.get(k);
+      if (orig) m.set(k, { ...orig, status: 'replaced', by: l.hash, replacement: l.replacement });
     }
     return [...m.values()];
   }
