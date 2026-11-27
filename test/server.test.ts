@@ -4,11 +4,12 @@
 import assert from 'node:assert/strict';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { chatApi, createApp } from '../server/app.js';
+import { missingVaultFunctions } from '../src/abi.js';
 import { Chat, PENDING_TTL_MS } from '../src/chat.js';
 import { Desk } from '../src/desk.js';
 import { SettingsStore } from '../src/settings.js';
@@ -284,5 +285,17 @@ describe('desk server: owner-signing boundary', () => {
     h.chat.parser.parseChat = async () => { throw new Error('upstream said: https://rpc.example/?apikey=SHOULD-NOT-LEAK'); };
     const r = await post('/api/chat', trusted(a), { text: 'status' });
     assert.deepEqual([r.status, r.body], [500, { error: 'internal' }]);
+  });
+});
+
+describe('server start: the world must match this build', () => {
+  const fixture = (r: string) => JSON.parse(readFileSync(`test/fixtures/vault-code-${r}.json`, 'utf8')).code;
+  it('a vault from this build answers every function; the published testnet-2 and testnet-3 vaults do not', () => {
+    const built = JSON.parse(readFileSync('artifacts/contracts/BallastVault.sol/BallastVault.json', 'utf8')).deployedBytecode;
+    assert.deepEqual(missingVaultFunctions(built), []);
+    assert.ok(missingVaultFunctions(fixture('testnet-2')).includes('deposited0'), 'testnet-2 predates the capital counters');
+    const t3 = missingVaultFunctions(fixture('testnet-3'));
+    assert.ok(t3.includes('setStopBand') && t3.includes('stopCount'), `testnet-3 predates the band-only setter and the stop count (${t3})`);
+    assert.deepEqual(missingVaultFunctions('0x'), missingVaultFunctions(undefined));
   });
 });

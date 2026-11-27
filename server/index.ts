@@ -4,11 +4,14 @@
 // the owner's own wallet to sign instead). Requests are checked in server/app.ts; to sign in, open the
 // one-time link the server writes to .ballast/login-url (mode 0600; the console prints only the path).
 //   company secret feed token-hsk-testnet-deployer mac-mini-gemini-api-free -- \
-//     env BALLAST_NETWORK=testnet STDIN_SECRETS=seed,gemini INTENT_MODEL=gemini WORLD=runs/testnet-2 npx tsx server/index.ts
+//     env BALLAST_NETWORK=testnet STDIN_SECRETS=seed,gemini INTENT_MODEL=gemini npx tsx server/index.ts
+// WORLD picks the run directory (default: the newest runs/testnet-N). Before any key is loaded into the chat
+// or the loop starts, the world's vault is read from the chain and must answer every function this code calls.
 import { createServer } from 'node:http';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { missingVaultFunctions } from '../src/abi.js';
 import { Chat } from '../src/chat.js';
 import { addressLink, networkFromEnv } from '../src/config.js';
 import { Desk, type Snapshot } from '../src/desk.js';
@@ -24,10 +27,21 @@ import { clients } from '../src/wallet.js';
 import { chatApi, createApp } from './app.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const worldDir = process.env.WORLD ?? 'runs/testnet-2';
+const newestTestnet = () => {
+  const n = readdirSync('runs').map((d) => /^testnet-(\d+)$/.exec(d)?.[1]).filter(Boolean).map(Number).sort((a, b) => b - a)[0];
+  if (n === undefined) throw new Error('no runs/testnet-N world: set WORLD');
+  return `runs/testnet-${n}`;
+};
+const worldDir = process.env.WORLD ?? newestTestnet();
 const w: World = JSON.parse(readFileSync(join(worldDir, 'world.json'), 'utf8'));
 const net = networkFromEnv();
 const c = clients(net);
+const missing = missingVaultFunctions(await c.pub.getCode({ address: w.vault }));
+if (missing.length) {
+  console.error(`${worldDir}: the vault ${w.vault} on ${net.name} does not answer ${missing.join(', ')}; it was deployed by an earlier build. ` +
+    'Deploy a world with this build (scripts/demo.ts) and point WORLD at it. Not starting.');
+  process.exit(1);
+}
 // the run's own journal stays as it was (history); the server journals its own sends beside it
 const tx = new Tx(c, false, new TxJournal(join(worldDir, 'desk-journal.jsonl'), [join(worldDir, 'journal.jsonl')]));
 // the run's own record stays as it was; the server continues it in its own file

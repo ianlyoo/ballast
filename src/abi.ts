@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { parseAbi, type Abi, type Hex } from 'viem';
+import { parseAbi, toFunctionSelector, type Abi, type AbiFunction, type Hex } from 'viem';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 function artifact(path: string): { abi: Abi; bytecode: Hex } {
@@ -11,6 +11,15 @@ function artifact(path: string): { abi: Abi; bytecode: Hex } {
 }
 export const vaultArtifact = () => artifact('BallastVault.sol/BallastVault.json');
 export const tokenArtifact = () => artifact('test/DemoToken.sol/DemoToken.json');
+
+/// The vault functions this code base calls that a deployed vault's runtime code does not dispatch: each
+/// external function's selector appears in the dispatcher as a PUSH4 (0x63) operand. Empty means the
+/// deployment answers every call the desk, the keeper and the chat make.
+export function missingVaultFunctions(code: Hex | undefined): string[] {
+  const c = (code ?? '0x').toLowerCase();
+  return (vaultArtifact().abi.filter((x) => x.type === 'function') as AbiFunction[])
+    .filter((f) => !c.includes(`63${toFunctionSelector(f).slice(2)}`)).map((f) => f.name);
+}
 
 export const erc20Abi = parseAbi([
   'function balanceOf(address) view returns (uint256)', 'function decimals() view returns (uint8)', 'function symbol() view returns (string)',
