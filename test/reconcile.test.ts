@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { transformSync } from 'esbuild';
 import { createWalletClient, custom, keccak256, parseTransaction, RpcRequestError, serializeTransaction, toBytes, TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { refusalOf, TxJournal } from '../src/journal.js';
@@ -117,11 +118,33 @@ describe('reconcile: a repriced deliberate refusal is still that refusal', () =>
 });
 
 describe('the deadline is a property of the signer and the first offer: neither is reached after it', () => {
-  it('the boundary is the only way to a signer or a node: no other source calls one', () => {
-    const files = ['src', 'server', 'scripts'].flatMap((d) => readdirSync(d, { recursive: true }).map(String).filter((f) => f.endsWith('.ts')).map((f) => join(d, f)));
-    const reach = /\.(signTransaction|sendRawTransaction|sendTransaction|writeContract|deployContract|signMessage|signTypedData)\(/g;
-    const found = files.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(reach)].map((m) => `${f}: ${m[1]}`));
-    assert.deepEqual(found, ['src/setup.ts: sendRawTransaction', 'src/setup.ts: signTransaction'], 'Tx.broadcast (behind offer) and Tx.sign');
+  // Every mention in code (comments dropped, types erased) of a way to a signer or a node: a method or action of
+  // viem's under any call shape (`.x(`, `?.x?.(`, `['x'](`, a standalone import), a raw RPC method name, and
+  // Tx's own broadcast.
+  const reaches = (file: string, src: string) => {
+    const code = file.endsWith('.html') ? src : transformSync(src, { loader: 'ts', minifyWhitespace: true }).code;
+    return [...code.matchAll(/\b(signTransaction|sendRawTransaction|sendTransaction|writeContract|deployContract|signMessage|signTypedData|signAuthorization|broadcast|eth_send\w*|eth_sign\w*|personal_sign|viem\/actions)\b/g)].map((m) => `${file}: ${m[1]}`);
+  };
+  it('the boundary is the only way to a signer or a node: no other source reaches one', () => {
+    const files = ['src', 'server', 'scripts'].flatMap((d) => readdirSync(d, { recursive: true }).map(String).filter((f) => /\.([mc]?[jt]sx?|html)$/.test(f)).map((f) => join(d, f)));
+    assert.deepEqual(files.flatMap((f) => reaches(f, readFileSync(f, 'utf8'))), ['src/setup.ts: broadcast', 'src/setup.ts: sendRawTransaction',
+      'src/setup.ts: signTransaction', 'src/setup.ts: signTransaction', 'src/setup.ts: broadcast'],
+    'Tx.broadcast (declared, with its one node call), Tx.sign (the key checked, then called), and offer: the one caller of broadcast');
+  });
+  it('the scan sees every call shape, not only `.method(`; a comment naming one is no reach', () => {
+    const before = /\.(signTransaction|sendRawTransaction|sendTransaction|writeContract|deployContract|signMessage|signTypedData)\(/; // the scan at efb394a
+    const shapes = {
+      'a standalone action': "import { sendRawTransaction } from 'viem/actions'; await sendRawTransaction(client, { serializedTransaction: raw });",
+      'optional calls': 'await account?.signTransaction?.(req);',
+      'a raw RPC request': "await client.request({ method: 'eth_sendRawTransaction', params: [raw] });",
+      'bracket access': "await wallet['sendTransaction'](req);",
+      'a second path to the node inside Tx': 'await this.broadcast(raw);',
+    };
+    for (const [shape, src] of Object.entries(shapes)) {
+      assert.ok(!before.test(src), `${shape}: missed before`);
+      assert.notDeepEqual(reaches('x.ts', src), [], `${shape}: seen now`);
+    }
+    assert.deepEqual(reaches('x.ts', '// signTransaction is reached only through Tx.sign\nconst n = 1;'), []);
   });
   const F = { address: FROM, abi: [{ type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'nonpayable' }], functionName: 'f' } as const;
   /// A sender on a stub node and a real viem wallet whose every step can cost time (its own chain-id round trip
