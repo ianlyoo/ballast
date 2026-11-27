@@ -3,7 +3,7 @@
 //   npx tsx --test test/reconcile.test.ts
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { serializeTransaction, TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
+import { parseTransaction, serializeTransaction, TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
 import { refusalOf, TxJournal } from '../src/journal.js';
 import { Tx } from '../src/setup.js';
 import type { Clients } from '../src/wallet.js';
@@ -31,7 +31,7 @@ function node(s: { head: bigint; receipts: Record<string, { gas: bigint; block: 
     getTransaction: async ({ hash }: { hash: Hex }) => { if (!s.knows) throw new TransactionNotFoundError({ hash }); return {}; },
     getBlock: async ({ blockNumber }: { blockNumber: bigint }) => {
       calls.blocks++;
-      return { transactions: (s.blocks?.[blockNumber.toString()] ?? []).map((t) => ({ ...t, from: FROM, to: FROM, input: '0x', value: 0n })) };
+      return { transactions: (s.blocks?.[blockNumber.toString()] ?? []).map((t) => ({ from: FROM, to: FROM, input: '0x', value: 0n, ...t })) };
     },
     sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: Hex }) => { calls.rebroadcast.push(serializedTransaction); return OURS; },
   };
@@ -96,6 +96,20 @@ describe('reconcile: our own transaction found at its nonce is our receipt, not 
     assert.deepEqual([l.status, l.replaces, l.by], ['success', undefined, undefined]);
     assert.deepEqual(j.receipts().map((x) => x.hash), [OURS]);
     assert.equal(j.gasWei(133, ['agent']), 20n);
+  });
+});
+
+describe('reconcile: a repriced deliberate refusal is still that refusal', () => {
+  it('the same call mined at another fee and reverted keeps the expected refusal; a cancellation of it does not', async () => {
+    const sent = parseTransaction(RAW);
+    for (const [mined, refusal] of [[{ to: sent.to!, input: '0x' as Hex, value: sent.value! }, 'BadRange'], [{ to: FROM, input: '0x' as Hex, value: 0n }, undefined]] as const) {
+      const j = new TxJournal();
+      j.add({ chainId: 133, hash: OURS, role: 'agent', label: 'too narrow → refused: BadRange', nonce: 5, from: FROM, status: 'signed', raw: RAW, sentBlock: '10', refusal: 'BadRange' });
+      const n = node({ head: 12n, receipts: { [THEIRS]: { gas: 30n, block: 11n } }, countAt: (b) => (b >= 11n ? 6 : 5), blocks: { 11: [{ hash: THEIRS, nonce: 5, ...mined }] as any } });
+      await new Tx(n.c, true, j).reconcile();
+      const r = j.receipts().find((l) => l.hash === THEIRS)!;
+      assert.equal(refusalOf(r), refusal, `${r.replacement}`);
+    }
   });
 });
 

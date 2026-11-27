@@ -115,7 +115,7 @@ export class Tx {
     const sent = ours.raw ? parseTransaction(ours.raw as Hex) : {};
     const kind = replacementKind(sent as any, m);
     this.settle({ hash: m.hash, role: ours.role, label: `${ours.label} (${kind} at nonce ${m.nonce})` }, rc,
-      { nonce: m.nonce, from: m.from, replaces: ours.hash, replacement: kind });
+      { nonce: m.nonce, from: m.from, replaces: ours.hash, replacement: kind, ...(kind === 'repriced' && ours.refusal ? { refusal: ours.refusal } : {}) }); // the same call: the same expected refusal
     return kind;
   }
 
