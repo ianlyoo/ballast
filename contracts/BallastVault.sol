@@ -82,6 +82,7 @@ contract BallastVault is ReentrancyGuard {
     event PositionClosed(uint256 indexed tokenId, uint256 principal0, uint256 principal1, uint256 fees0, uint256 fees1);
     event Swapped(bool zeroForOne, uint256 amountIn, uint256 amountOut, int24 limitTick);
     event StoppedOut(address indexed caller, int24 twapTick, bool byBand, bytes32 noteHash);
+    event Pulled(address indexed caller, bytes32 noteHash);
     event Withdrawn(address indexed token, address indexed to, uint256 amount);
     event Deposited(address indexed token, uint256 amount);
 
@@ -230,12 +231,12 @@ contract BallastVault is ReentrancyGuard {
     }
 
     /// Exit, step 1: pull all liquidity (principal and fees come back, reported apart) and stop the vault,
-    /// so nothing reopens until the owner resumes. Used by the agent's own loss limit.
+    /// so nothing reopens until the owner resumes. Used by the agent's own loss limit. It moves no price
+    /// and reads no oracle, so it works even when the pool's history cannot serve the owner's TWAP window.
     function pullLiquidity(bytes32 noteHash) external onlyAgent nonReentrant {
-        int24 twap = twapTick();
         _closePosition();
         stopped = true;
-        emit StoppedOut(msg.sender, twap, false, noteHash);
+        emit Pulled(msg.sender, noteHash);
     }
 
     /// Exit, step 2 (after a pull): sell the risk token for the base asset, never further than

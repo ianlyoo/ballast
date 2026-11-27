@@ -80,6 +80,13 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
   it('only the agent (or the owner) can pull; the pull returns principal and fees apart and leaves zero liquidity', async () => {
     await reverts(sim('keeper', 'pullLiquidity', [NOTE]), 'NotAgent');
     await reverts(sim('agent', 'exitSwap', [NOTE]), 'NotStopped'); // the sale comes only after the pull
+    // the pull reads no oracle: with a TWAP window longer than the pool's history it still goes through
+    const m = await read<any>(w.vault, V, 'getMandate');
+    const ownerSend = (args: unknown[]) => tx.send('owner', 'set mandate', { address: w.vault, abi: V, functionName: 'setMandate', args });
+    await ownerSend([{ ...m, twapWindow: 30 * 86400 }]);
+    await assert.rejects(read(w.vault, V, 'twapTick'), 'the window is past the pool history');
+    await sim('agent', 'pullLiquidity', [NOTE]);
+    await ownerSend([m]);
     const mark = await desk.snapshot(FAIR); // pinned to the block the pull executes on top of
     const rc = await agentSend('pullLiquidity', [NOTE]);
     assert.equal(BigInt(mark.block!), rc.blockNumber - 1n);
