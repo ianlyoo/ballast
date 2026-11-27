@@ -6,7 +6,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 // unsent: signed and journaled, then its deadline passed before it was offered; known never to have reached a node
-export type TxStatus = 'signed' | 'submitted' | 'unsent' | 'success' | 'reverted' | 'replaced';
+// rejected: an owner-confirmed cancellation the node answered with a refusal (it holds no such transaction); never
+// offered again: a new cancellation needs a new confirmation
+export type TxStatus = 'signed' | 'submitted' | 'unsent' | 'rejected' | 'success' | 'reverted' | 'replaced';
 const UNSETTLED: TxStatus[] = ['signed', 'submitted'];
 
 export interface JournalLine {

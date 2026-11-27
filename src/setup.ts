@@ -7,7 +7,7 @@
 import { encodeDeployData, encodeFunctionData, getContractAddress, keccak256, maxUint256, parseTransaction, parseUnits, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Account, type Address, type Hex, type TransactionReceipt, type TransactionSerializable } from 'viem';
 import { erc20Abi, factoryAbi, npmAbi, poolAbi, routerAbi, tokenArtifact, vaultArtifact } from './abi.js';
 import { txLink, type NetworkConfig } from './config.js';
-import { classify, CodedError, type Failure } from './errors.js';
+import { classify, CodedError, nodeRefused, type Failure } from './errors.js';
 import { TxJournal, type JournalLine } from './journal.js';
 import type { Mandate } from './policy.js';
 import { alignTick, sqrtPriceFromPrice, tickAtPrice } from './ticks.js';
@@ -200,7 +200,9 @@ export class Tx {
   /// Cancels a stuck send as the owner confirmed it: a zero-value send from the journal's sender to itself at
   /// that nonce, at exactly the given fee caps (at most 21,000 gas). Refused before any signature if it is not
   /// stuck as named, or if the role's wallet is not that sender (a key rotated since cannot cancel its nonce).
-  /// A node's rejection (e.g. no funds for the fee) reaches the caller; the line stays for a later receipt.
+  /// A node's refusal (e.g. no funds for the fee) reaches the caller and ends this cancellation (`rejected`): it is
+  /// never offered again or priced over; the stuck send stays, for a new confirmation. A lost answer is not a
+  /// refusal: that line stays open, and its same bytes are offered again like any send a node may hold.
   async cancelStuck(s: Omit<Stuck, 'label' | 'hashes'>): Promise<TxRecord> {
     const now = (await this.stuck()).find((x) => x.role === s.role && x.from.toLowerCase() === s.from.toLowerCase() && x.nonce === s.nonce);
     if (!now) throw new CodedError('tx:not_stuck');
@@ -213,7 +215,7 @@ export class Tx {
     const label = `cancel: ${now.label} (owner-confirmed, nonce ${s.nonce})`;
     const base = { chainId: this.c.net.chainId, hash: keccak256(raw), role: s.role, label, nonce: s.nonce, from: s.from, cancels: now.hashes.at(-1) };
     this.journal.add({ ...base, status: 'signed', raw, sentBlock });
-    await this.offer(raw, undefined, true);
+    try { await this.offer(raw, undefined, true); } catch (e) { if (nodeRefused(e)) this.journal.add({ ...base, status: 'rejected' }); throw e; }
     this.journal.add({ ...base, status: 'submitted' });
     return this.wait(s.role, label, base.hash);
   }

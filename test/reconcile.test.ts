@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { createWalletClient, custom, keccak256, parseTransaction, serializeTransaction, toBytes, TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
+import { createWalletClient, custom, keccak256, parseTransaction, RpcRequestError, serializeTransaction, toBytes, TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { refusalOf, TxJournal } from '../src/journal.js';
 import { Tx } from '../src/setup.js';
@@ -241,11 +241,30 @@ describe('recovery spends no fee and picks no wallet on its own; a stuck send is
     await assert.rejects(tx.cancelStuck({ ...s, nonce: 6 }), (e: any) => e.code === 'tx:not_stuck');
     assert.equal(asked.length, 0);
   });
-  it('a cancellation the node rejects (no funds for its fee): the error reaches the caller, and both stay on record for a later receipt', async () => {
-    const { j, tx } = setup({ offer: async () => { throw new Error('insufficient funds for gas * price + value'); } });
+  // a node's JSON-RPC error answer, as viem's http transport raises it
+  const refusal = () => new RpcRequestError({ body: {}, url: 'http://node', error: { code: -32000, message: 'insufficient funds for gas * price + value' } });
+  it('a cancellation the node refuses (no funds for its fee) is terminal: never offered again, even once the key is funded, and never priced over', async () => {
+    let funded = false;
+    const { j, n, asked, tx } = setup({ offer: async () => { if (!funded) throw refusal(); return OURS; } });
     const [s] = await tx.stuck();
     await assert.rejects(tx.cancelStuck(s), /insufficient funds/);
+    await tx.reconcile(); await tx.reconcile();
+    funded = true;
+    await tx.reconcile();
+    assert.deepEqual([n.calls.rebroadcast.length, asked.length], [1, 1], 'offered once, at the confirmation, and signed once');
+    assert.deepEqual(j.latest().map((l) => l.status), ['signed', 'rejected']);
+    assert.deepEqual(j.pending(133).map((l) => l.hash), [OURS]);
+    const [again] = await tx.stuck();
+    assert.deepEqual([again.hashes, again.maxFeePerGas, again.maxPriorityFeePerGas], [[OURS], s.maxFeePerGas, s.maxPriorityFeePerGas], 'the same ceiling, from the stuck send alone');
+  });
+  it('a cancellation whose answer was lost (no answer, not a refusal) stays open: its same bytes are offered again, as the owner confirmed them', async () => {
+    let lost = true;
+    const { j, n, asked, tx } = setup({ offer: async () => { if (lost) { lost = false; throw new Error('socket hang up'); } return OURS; } });
+    const [s] = await tx.stuck();
+    await assert.rejects(tx.cancelStuck(s), /socket hang up/);
+    await tx.reconcile();
     assert.equal(j.pending(133).length, 2);
+    assert.deepEqual([n.calls.rebroadcast.length, n.calls.rebroadcast[0] === n.calls.rebroadcast[1], asked.length], [2, true, 1]);
   });
 });
 

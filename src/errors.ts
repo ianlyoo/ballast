@@ -33,3 +33,8 @@ export function classify(e: unknown): Failure {
 }
 
 export const errorCode = (e: unknown) => classify(e).code;
+
+/// A broadcast the node answered with a refusal (a JSON-RPC error), so it does not hold that transaction. Not a
+/// lost answer (a timeout or a dropped connection: it may hold it), and not "already known" (it does).
+export const nodeRefused = (e: unknown): boolean =>
+  e instanceof BaseError && !!e.walk((x) => x instanceof RpcRequestError) && !/already known|known transaction/i.test(e.message);
