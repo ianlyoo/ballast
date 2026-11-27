@@ -5,7 +5,7 @@
 // DRY_RUN=1 prints the gas and HSK the deployment needs at today's gas price, and sends nothing.
 //   BALLAST_NETWORK=mainnet DRY_RUN=1 OWNER_ADDRESS=0x... npx tsx scripts/deploy-mainnet.ts
 import { writeFileSync } from 'node:fs';
-import { formatEther, formatGwei, parseUnits, encodeDeployData, type Address } from 'viem';
+import { formatEther, formatGwei, parseUnits, encodeDeployData, keccak256, type Address } from 'viem';
 import { poolAbi, vaultArtifact } from '../src/abi.js';
 import { MAINNET_WHSK_USDT, networkFromEnv, addressLink } from '../src/config.js';
 import { LiveFeed } from '../src/market.js';
@@ -44,7 +44,8 @@ if (process.env.DRY_RUN === '1') {
   const price = await c.pub.getGasPrice();
   console.log(`deploy gas ${gas} at ${formatGwei(price)} gwei = ${formatEther(gas * price)} HSK (owner ${owner}; nothing sent)`);
   if (net.chainId === 177) writeFileSync('runs/mainnet-deploy-estimate.json', JSON.stringify({
-    at: new Date().toISOString(), block: Number(await c.pub.getBlockNumber()), gas: gas.toString(), gasPriceWei: price.toString(), hsk: formatEther(gas * price) }, null, 1) + '\n');
+    at: new Date().toISOString(), block: Number(await c.pub.getBlockNumber()), gas: gas.toString(), gasPriceWei: price.toString(), hsk: formatEther(gas * price),
+    creationCodeHash: keccak256(art.bytecode) }, null, 1) + '\n'); // the build this estimate is for
   process.exit(0);
 }
 // one journal per chain and signing key, kept across runs: a run that exits after broadcasting leaves the

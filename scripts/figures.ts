@@ -4,7 +4,8 @@
 //   npx tsx scripts/figures.ts            (RUN=runs/testnet-3 FORK_RUN=runs/testnet-3-fork; CHECK=1 fails if stale)
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatEther, parseEther } from 'viem';
+import { formatEther, keccak256, parseEther } from 'viem';
+import { vaultArtifact } from '../src/abi.js';
 import { refusalOf, TxJournal } from '../src/journal.js';
 
 const RUN = process.env.RUN ?? 'runs/testnet-3';
@@ -117,7 +118,9 @@ const wk = tape.week, top = wk.topSenders[0];
 const tapeText = `On that pool, mainnet blocks ${wk.fromBlock}–${wk.toBlock} (${wk.days} days to ${tape.fetchedAt.slice(0, 10)}) had **${wk.swaps} swaps and about ${wk.usdVolume.toLocaleString('en-US')} USDT of volume from ${wk.distinctSenders} senders, of which one automated wallet sent ${top.swaps} (${(top.share * 100).toFixed(1)}%)** (\`scripts/make-tape.ts\`, written to \`demo/tape.json\`).`;
 
 const dep = json('runs/mainnet-deploy-estimate.json');
-const deploy = `The mainnet deploy, priced by the dry run on ${dep.at.slice(0, 10)} (mainnet block ${dep.block}, \`runs/mainnet-deploy-estimate.json\`): ${(Number(dep.gas) / 1e6).toFixed(2)}M gas at ${(Number(dep.gasPriceWei) / 1e9).toFixed(0)} gwei = **${Number(dep.hsk).toFixed(2)} HSK**.`;
+// the estimate names the vault build it priced; a figure for another build than this one is not shown as this build's
+if (dep.creationCodeHash !== keccak256(vaultArtifact().bytecode)) throw new Error('runs/mainnet-deploy-estimate.json prices another vault build: run the DRY_RUN=1 deploy again');
+const deploy = `The mainnet deploy of this vault build (creation code \`${dep.creationCodeHash.slice(0, 10)}…\`), priced by the read-only dry run on ${dep.at.slice(0, 10)} (mainnet block ${dep.block}, \`runs/mainnet-deploy-estimate.json\`, nothing sent): ${(Number(dep.gas) / 1e6).toFixed(2)}M gas at ${(Number(dep.gasPriceWei) / 1e9).toFixed(0)} gwei = **${Number(dep.hsk).toFixed(2)} HSK**.`;
 
 // ---------------------------------------------------------------- the superseded run the round-1 review read
 const t2 = new TxJournal('runs/testnet-2/journal.jsonl').receipts();

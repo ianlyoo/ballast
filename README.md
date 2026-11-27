@@ -157,7 +157,7 @@ This gate found a real bug: with a price limit the router can spend less than it
 `scripts/mainnet-watch.ts` compares the real WHSK/USDT pool with the exchange price every five minutes. Each check records the exchange price, the pool's spot and TWAP, a QuoterV2 quote for a fixed USDT size each way at the same block (the size is in each row and in the figures below), and the gas price. It **sends nothing**. It is a screen, not the desk: it shares only the desk's gap threshold (fee + buffer) and checks the edge at a fixed size after the gas of the direction it picked. The desk would also weigh its inventory, risk settings and mandate, so an OPPORTUNITY row does not show that the desk would trade.
 
 <!-- fig:watch -->
-52 checks from 2026-11-27T04:28Z to 2026-11-27T08:39Z (mainnet blocks 30703285–30710828). The pool sat -50 to 147 bps from the exchange price. **49** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **3** did not (NONE). The latest NONE: 2026-11-27T08:39Z, block 30710828: pool is 50 bps above exchanges, inside fee 30 + buffer 20 bps. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
+58 checks from 2026-11-27T04:28Z to 2026-11-27T09:10Z (mainnet blocks 30703285–30711733). The pool sat -50 to 147 bps from the exchange price. **53** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **5** did not (NONE). The latest NONE: 2026-11-27T08:49Z, block 30711130: pool is 34 bps below exchanges, inside fee 30 + buffer 20 bps. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
 <!-- /fig:watch -->
 
 ## What is staged
@@ -220,7 +220,7 @@ BALLAST_NETWORK=mainnet DRY_RUN=1 OWNER_ADDRESS=0x… npx tsx scripts/deploy-mai
 ```
 
 <!-- fig:deploy -->
-The mainnet deploy, priced by the dry run on 2026-11-27 (mainnet block 30707529, `runs/mainnet-deploy-estimate.json`): 3.39M gas at 500 gwei = **1.70 HSK**.
+The mainnet deploy of this vault build (creation code `0xc4c44fbd…`), priced by the read-only dry run on 2026-11-27 (mainnet block 30711852, `runs/mainnet-deploy-estimate.json`, nothing sent): 3.52M gas at 500 gwei = **1.76 HSK**.
 <!-- /fig:deploy -->
 
 ## Files
