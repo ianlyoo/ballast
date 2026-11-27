@@ -134,13 +134,14 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
     assert.ok(spot >= twap - move, `the pool ended at or above the limit (spot ${spot}, limit ${twap - move})`);
     const after = await bal(w.hsk);
     assert.equal(before - after, sw.args.amountIn, 'the event reports what actually left the vault');
-    assert.ok(sw.args.amountIn > 0n && sw.args.amountIn <= before);
+    // the bound, not the inventory, ended the sale: a full liquidation would pass every check above
+    assert.ok(sw.args.amountIn > 0n && sw.args.amountIn < before, `a partial sale (spent ${sw.args.amountIn} of ${before})`);
     report.exitLimit = { twap, limitTick: twap - move, endSpot: spot, requested: before, spent: sw.args.amountIn };
     report.exitSwap = { tx: rc.transactionHash, whskIn: sw.args.amountIn, usdtOut: sw.args.amountOut };
   });
 
   it('reopening stays blocked after the stop, even with inventory left', async () => {
-    assert.ok((await bal(w.hsk)) + (await bal(w.usd)) > 0n, 'precondition: inventory left in the vault');
+    assert.ok((await bal(w.hsk)) > 0n, 'precondition: risk inventory left in the vault (USDT alone would not test a reopening with risk)');
     const p = { closeCurrent: false, swapAmountIn: 0n, zeroForOne: false, swapLimitTick: 0, swapMinOut: 0n, mintNew: true, tickLower: -60, tickUpper: 60,
       amount0Desired: 1n, amount1Desired: 1n, amount0Min: 0n, amount1Min: 0n, noteHash: NOTE };
     await reverts(sim('agent', 'rebalance', [p]), 'IsStopped');
