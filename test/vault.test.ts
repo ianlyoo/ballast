@@ -158,16 +158,37 @@ describe('BallastVault on an HSK testnet fork', () => {
     assert.ok(left === 0n || now < left, `sold more: ${left} -> ${now}`);
   });
 
-  it('stop-out still works when the spot has crashed past the sell limit (closes, sells nothing)', async () => {
-    await (await c.wallet('owner')).writeContract({ address: w.vault, abi: V, functionName: 'resume', args: [] } as any);
-    // the TWAP sits at -20%. Crash the spot to -40% in one go:
+  it('stop-out pulls an open position even when the spot has crashed past the sell limit (closes, sells nothing)', async () => {
+    const owner = async (functionName: string, args: unknown[] = []) => tx.send('owner', functionName, { address: w.vault, abi: V, functionName, args });
+    await owner('resume');
+    // arrange an open position: widen the band so a range around today's -20% price is allowed, mint, restore the band
+    const band = (await read<any>(w.vault, V, 'getMandate')) as Mandate;
+    await owner('setMandate', [{ ...band, stopLower: band.stopLower - 6000 }]);
+    await warp(c, Number(band.minInterval) + 1);
+    const twap = await read<number>(w.vault, V, 'twapTick');
+    const mid = Math.floor(twap / w.spacing) * w.spacing;
+    const [b0, b1] = [await read<bigint>(w.token0, erc20Abi, 'balanceOf', [w.vault]), await read<bigint>(w.token1, erc20Abi, 'balanceOf', [w.vault])];
+    const min = (a: bigint, b: bigint) => (a < b ? a : b);
+    await tx.send('agent', 'mint around the crashed price', { address: w.vault, abi: V, functionName: 'rebalance', args: [noop({
+      mintNew: true, tickLower: mid - 10 * w.spacing, tickUpper: mid + 10 * w.spacing,
+      amount0Desired: min(b0, BigInt(band.maxAmount0)), amount1Desired: min(b1, BigInt(band.maxAmount1)) })] });
+    await owner('setMandate', [band]);
+    const id = await read<bigint>(w.vault, V, 'tokenId');
+    assert.ok(id > 0n, 'precondition: a position is open');
+    assert.ok((await read<any>(c.net.positionManager, npmAbi, 'positions', [id]))[7] > 0n, 'precondition: it holds liquidity');
+    // the TWAP sits at -20%. Crash the spot to -40% in one go, past maxSwapMove below the TWAP:
     await takerMoveTo(c, tx, w, FAIR * 0.6, 'crash to -40%');
     await warp(c, 5);
     const h = await (await c.wallet('keeper')).writeContract({ address: w.vault, abi: V, functionName: 'stopOut', args: [] } as any);
     const rc = await c.pub.waitForTransactionReceipt({ hash: h });
     assert.equal(rc.status, 'success');
-    assert.equal(parseEventLogs({ abi: V, logs: rc.logs, eventName: 'Swapped' }).length, 0);
+    const closed = parseEventLogs({ abi: V, logs: rc.logs, eventName: 'PositionClosed' })[0] as any;
+    assert.ok(closed && closed.args.principal0 + closed.args.principal1 > 0n, 'the open position was pulled');
+    assert.equal((await read<any>(c.net.positionManager, npmAbi, 'positions', [id]))[7], 0n, 'zero liquidity left');
+    assert.equal(parseEventLogs({ abi: V, logs: rc.logs, eventName: 'Swapped' }).length, 0, 'nothing sold past the limit');
+    assert.equal(await read<bigint>(w.vault, V, 'tokenId'), 0n);
     assert.equal(await read<boolean>(w.vault, V, 'stopped'), true);
+    await reverts(sim('agent', 'rebalance', [noop({ mintNew: true, tickLower: mid - 600, tickUpper: mid + 600, amount0Desired: 1n, amount1Desired: 1n })]), 'IsStopped');
   });
 
   it('capital flows: a flat-price withdrawal or deposit moves neither benchmark; each flow keeps its own price', async () => {
