@@ -1,5 +1,6 @@
 {
- "world": "/Users/agents/company-work/ssd/tmp.noindex/paseo-agents/ballast-runs-IxZoxR/testnet-2026-12-01T03-00-00",
- "vault": "0x4",
- "completedAt": "2026-11-27T09:12:47.072Z"
+ "world": "runs/testnet-3",
+ "vault": "0x52b1113ff8e357960e0fd986c106b7d668e6ffa6",
+ "completedAt": "2026-11-27T07:12:22.746Z",
+ "note": "recorded after the run (it predates this record): the last completed testnet demo"
 }
