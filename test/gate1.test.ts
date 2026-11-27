@@ -73,7 +73,7 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
 
   it('an out-of-mandate order is refused on chain (range narrower than the mandate)', async () => {
     await warp(c, 61);
-    const lo = Math.floor(beforePull.state.twapTick / 60) * 60;
+    const lo = Math.floor(beforePull.state.twapTick! / 60) * 60;
     const p = { closeCurrent: true, swapAmountIn: 0n, zeroForOne: false, swapLimitTick: 0, swapMinOut: 0n, mintNew: true, tickLower: lo, tickUpper: lo + 60,
       amount0Desired: 1n, amount1Desired: 1n, amount0Min: 0n, amount1Min: 0n, noteHash: NOTE };
     const r = await tx.refused('agent', 'narrow range', { address: w.vault, abi: V, functionName: 'rebalance', args: [p] });
@@ -81,18 +81,29 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
     assert.equal(await read<bigint>(w.vault, V, 'tokenId'), tokenId, 'the refused order changed nothing');
   });
 
-  it('only the agent (or the owner) can pull; the pull returns principal and fees apart and leaves zero liquidity', async () => {
+  it('the desk\'s loss limit pulls with no TWAP readable; the pull returns principal and fees apart and leaves zero liquidity', async () => {
     await reverts(sim('keeper', 'pullLiquidity', [NOTE]), 'NotAgent');
     await reverts(sim('agent', 'exitSwap', [NOTE]), 'NotStopped'); // the sale comes only after the pull
-    // the pull reads no oracle: with a TWAP window longer than the pool's history it still goes through
+    // neither the pull nor the desk's way to it reads an oracle: a TWAP window longer than the pool's history
     const m = await read<any>(w.vault, V, 'getMandate');
     const ownerSend = (args: unknown[]) => tx.send('owner', 'set mandate', { address: w.vault, abi: V, functionName: 'setMandate', args });
     await ownerSend([{ ...m, twapWindow: 30 * 86400 }]);
     await assert.rejects(read(w.vault, V, 'twapTick'), 'the window is past the pool history');
-    await sim('agent', 'pullLiquidity', [NOTE]);
+    // the desk's own tick, its loss limit set so that any position is past it (this drives the branch, not a market)
+    const marks: Snapshot[] = [];
+    const snapshot = desk.snapshot.bind(desk);
+    desk.snapshot = async (...a) => { const s = await snapshot(...a); marks.push(s); return s; };
+    desk.settings = { ...DEFAULT_SETTINGS, lossLimitPct: -100 };
+    const { action, entry } = await desk.tick();
+    desk.settings = { ...DEFAULT_SETTINGS };
+    desk.snapshot = snapshot;
+    assert.equal(action.kind, 'exit');
+    assert.equal(marks[0].state.twapTick, null, 'the decision was made with no TWAP');
+    assert.deepEqual(entry.txs!.map((t) => t.label), ['pull liquidity (agent loss limit)'], 'pulled; the sale, which needs the TWAP, was not sent');
     await ownerSend([m]);
-    const mark = await desk.snapshot(FAIR); // pinned to the block the pull executes on top of
-    const rc = await agentSend('pullLiquidity', [NOTE]);
+    const mark = marks[0]; // the decision's mark, pinned to the block the pull executed on top of
+    const rc = await c.pub.getTransactionReceipt({ hash: entry.txs![0].hash as Hex });
+    assert.equal(rc.status, 'success');
     assert.equal(BigInt(mark.block!), rc.blockNumber - 1n);
     const ev = parseEventLogs({ abi: V, logs: rc.logs, eventName: 'PositionClosed' })[0] as any;
     // the fees booked are exactly what the position owed before the pull (simulated collect, same state)

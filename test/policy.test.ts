@@ -79,12 +79,21 @@ describe('policy', () => {
     const exit = decide(base({ position: pos, lossVsHoldPct: 3.5 }), DEFAULT_SETTINGS);
     assert.ok(exit.kind === 'exit' && exit.pull, 'loss limit: pull first');
     assert.equal(decide(base({ fair: 0.06 }), DEFAULT_SETTINGS).kind, 'exit');
-    const s = base(); assert.equal(decide({ ...s, spotTick: s.twapTick + 500 }, DEFAULT_SETTINGS).kind, 'hold');
+    const s = base(); assert.equal(decide({ ...s, spotTick: s.twapTick! + 500 }, DEFAULT_SETTINGS).kind, 'hold');
     assert.equal(decide(base({ secondsSinceRebalance: 10 }), DEFAULT_SETTINGS).kind, 'hold');
     const rest = decide(base({ stopped: true }), DEFAULT_SETTINGS); // stopped with inventory: keep selling, never reopen
     assert.ok(rest.kind === 'exit' && !rest.pull);
     assert.equal(decide(base({ stopped: true, riskUsd: 0 }), DEFAULT_SETTINGS).kind, 'hold');
     assert.equal(decide(base({ fair: 0.06, riskUsd: 0 }), DEFAULT_SETTINGS).kind, 'hold', 'all USDT already: nothing to exit');
+  });
+  it('with no TWAP readable the loss limit and the band still exit; planning a trade holds', () => {
+    const pos = { tickLower: 0, tickUpper: 1, amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n };
+    const loss = decide(base({ twapTick: null, position: pos, lossVsHoldPct: 3.5 }), DEFAULT_SETTINGS);
+    assert.ok(loss.kind === 'exit' && loss.pull);
+    assert.equal(decide(base({ twapTick: null, fair: 0.06 }), DEFAULT_SETTINGS).kind, 'exit');
+    const plan = decide(base({ twapTick: null }), DEFAULT_SETTINGS);
+    assert.equal(plan.kind, 'hold');
+    assert.match(plan.reason, /no TWAP/);
   });
   it('risk setting widens or tightens the range', () => {
     const w = (risk: 'low' | 'high') => { const r = rangeFor(base(), { ...DEFAULT_SETTINGS, risk })!; return r.tickUpper - r.tickLower; };

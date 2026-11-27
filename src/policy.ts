@@ -29,7 +29,7 @@ export interface Mandate {
 export interface DeskState {
   fair: number; // USDT per HSK
   spotTick: number;
-  twapTick: number;
+  twapTick: number | null; // null: the pool has no history over the mandate's TWAP window yet
   poolPrice: number; // USDT per HSK
   hskIsToken0: boolean;
   dec0: number; dec1: number;
@@ -121,6 +121,10 @@ export function decide(s: DeskState, settings: Settings): Action {
 
   if (s.secondsSinceRebalance < Math.max(s.mandate.minInterval, settings.intervalSec))
     return { kind: 'hold', reason: 'Waiting: inside the trade-frequency limit.', facts };
+  // everything below plans a trade against the TWAP; with none readable the desk only marks, and the loss
+  // limit and the band above still act (a pull reads no oracle)
+  if (s.twapTick === null)
+    return { kind: 'hold', reason: `The pool has no TWAP over the mandate's ${s.mandate.twapWindow}s window yet; not trading against it.`, facts };
   if (Math.abs(s.spotTick - s.twapTick) > s.mandate.maxSpotTwapGap)
     return { kind: 'hold', reason: 'Pool price is far from its own TWAP (possible manipulation); not acting.', facts };
 

@@ -81,8 +81,11 @@ export class Desk {
       stopLower: m.stopLower, stopUpper: m.stopUpper, minInterval: m.minInterval, twapWindow: m.twapWindow,
     };
     const agent = (await this.c.account('agent')).address;
+    // the pool's TWAP over the mandate's window; a pool younger than the window has none (the vault refuses the
+    // read), and the mark, the loss limit and the pull do not need it: only planning a trade does (policy.ts)
+    const twap = read<number>(v, this.vaultAbi, 'twapTick').catch((e) => { if (classify(e).kind === 'refusal') return null; throw e; });
     const [slot0, twapTick, dec0, dec1, spacing, fee, bal0, bal1, block, gasLeftWei, earned0, earned1] = await Promise.all([
-      read<any>(pool, poolAbi, 'slot0'), read<number>(v, this.vaultAbi, 'twapTick'),
+      read<any>(pool, poolAbi, 'slot0'), twap,
       read<number>(token0, erc20Abi, 'decimals'), read<number>(token1, erc20Abi, 'decimals'),
       read<number>(pool, poolAbi, 'tickSpacing'), read<number>(pool, poolAbi, 'fee'),
       read<bigint>(token0, erc20Abi, 'balanceOf', [v]), read<bigint>(token1, erc20Abi, 'balanceOf', [v]),
