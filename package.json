@@ -1,0 +1,33 @@
+{
+  "name": "ballast",
+  "version": "1.0.0",
+  "description": "Ballast: an AI liquidity desk for HSKSwap V3 on HSK Chain",
+  "main": "index.js",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "tsx --test test/*.test.ts",
+    "demo": "tsx scripts/demo.ts",
+    "server": "tsx server/index.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "viem": "^2.58.8"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-network-helpers": "^1.1.2",
+    "@nomicfoundation/hardhat-viem": "^2.1.5",
+    "@openzeppelin/contracts": "^5.6.1",
+    "@types/chai": "^4.3.20",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^26.6.11",
+    "@uniswap/v4-core": "^1.0.2",
+    "chai": "^4.5.0",
+    "hardhat": "^2.30.0",
+    "mocha": "^12.0.3",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

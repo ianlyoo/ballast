@@ -1,0 +1,175 @@
+// Building the world the desk runs in, through the real HSKSwap contracts:
+//  - demo: two test tokens (dHSK, dUSDT), a fresh HSKSwap pool opened at a stale price, background liquidity
+//    from a separate LP, and a BallastVault funded by the owner. Used on testnet and on a local fork.
+//  - mainnet: a BallastVault on the real HSKSwap WHSK/USDT pool (tested on a mainnet fork; the real run waits
+//    for the owner's gas card).
+import { maxUint256, parseUnits, type Abi, type Address, type Hex } from 'viem';
+import { erc20Abi, factoryAbi, npmAbi, poolAbi, routerAbi, tokenArtifact, vaultArtifact } from './abi.js';
+import { txLink, type NetworkConfig } from './config.js';
+import type { Mandate } from './policy.js';
+import { alignTick, sqrtPriceAtTick, sqrtPriceFromPrice, tickAtPrice } from './v3math.js';
+import type { Clients, Role } from './wallet.js';
+
+export interface TxRecord { label: string; hash: Hex; link: string; gasUsed: bigint; role: Role }
+
+export class Tx {
+  log: TxRecord[] = [];
+  constructor(private c: Clients, private quiet = false) {}
+  get gas(): bigint { return this.log.reduce((a, r) => a + r.gasUsed, 0n); }
+  async send(role: Role, label: string, req: { address: Address; abi: Abi | readonly unknown[]; functionName: string; args?: readonly unknown[]; value?: bigint }): Promise<TxRecord> {
+    const w = await this.c.wallet(role);
+    const hash = await w.writeContract({ ...req, args: req.args ?? [] } as any);
+    return this.wait(role, label, hash);
+  }
+  async deploy(role: Role, label: string, art: { abi: Abi; bytecode: Hex }, args: unknown[]): Promise<{ address: Address; rec: TxRecord }> {
+    const w = await this.c.wallet(role);
+    const hash = await w.deployContract({ abi: art.abi, bytecode: art.bytecode, args } as any);
+    const rec = await this.wait(role, label, hash);
+    const rc = await this.c.pub.getTransactionReceipt({ hash });
+    return { address: rc.contractAddress!, rec };
+  }
+  async pay(role: Role, label: string, to: Address, value: bigint): Promise<TxRecord> {
+    const w = await this.c.wallet(role);
+    return this.wait(role, label, await w.sendTransaction({ to, value } as any));
+  }
+  private async wait(role: Role, label: string, hash: Hex): Promise<TxRecord> {
+    const rc = await this.c.pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
+    if (rc.status !== 'success') throw new Error(`${label} reverted: ${hash}`);
+    const rec = { label, hash, link: txLink(this.c.net, hash), gasUsed: rc.gasUsed, role };
+    this.log.push(rec);
+    if (!this.quiet) console.log(`  ${label.padEnd(44)} ${rec.link}`);
+    return rec;
+  }
+}
+
+export interface World {
+  network: string;
+  pool: Address; vault: Address; token0: Address; token1: Address;
+  hsk: Address; usd: Address; hskIsToken0: boolean;
+  dec0: number; dec1: number; fee: number; spacing: number;
+  agent: Address; owner: Address;
+  start: { amount0: string; amount1: string }; // owner's deposit (strings: JSON-safe bigints)
+  startFair: number;
+}
+
+export const tokenOrder = (a: Address, b: Address) => (BigInt(a) < BigInt(b) ? [a, b] : [b, a]) as [Address, Address];
+
+/// Mandate from percentages around the fair price; ticks follow the pool's token order.
+export function mandateFor(w: Pick<World, 'hskIsToken0' | 'dec0' | 'dec1' | 'spacing'>, fair: number, o: {
+  stopDownPct: number; stopUpPct: number; maxHsk: bigint; maxUsd: bigint; maxSwapHsk: bigint; maxSwapUsd: bigint;
+  minWidthTicks?: number; maxWidthTicks?: number; maxSpotTwapGap?: number; maxSwapMove?: number; minInterval?: number; twapWindow?: number;
+}): Mandate {
+  const tick = (usd: number) => (w.hskIsToken0 ? tickAtPrice(usd, w.dec0, w.dec1) : tickAtPrice(1 / usd, w.dec0, w.dec1));
+  const a = tick(fair * (1 - o.stopDownPct / 100)), b = tick(fair * (1 + o.stopUpPct / 100));
+  return {
+    maxAmount0: w.hskIsToken0 ? o.maxHsk : o.maxUsd, maxAmount1: w.hskIsToken0 ? o.maxUsd : o.maxHsk,
+    maxSwapIn0: w.hskIsToken0 ? o.maxSwapHsk : o.maxSwapUsd, maxSwapIn1: w.hskIsToken0 ? o.maxSwapUsd : o.maxSwapHsk,
+    minWidth: o.minWidthTicks ?? 2 * w.spacing, maxWidth: o.maxWidthTicks ?? 2000,
+    maxSpotTwapGap: o.maxSpotTwapGap ?? 400, maxSwapMove: o.maxSwapMove ?? 800,
+    stopLower: Math.min(a, b), stopUpper: Math.max(a, b), minInterval: o.minInterval ?? 60, twapWindow: o.twapWindow ?? 60,
+  };
+}
+
+export const mandateArgs = (m: Mandate) => ({ ...m });
+
+export interface DemoOpts {
+  fair: number; // USDT per HSK at the start
+  staleBy: number; // pool opens at fair * (1 - staleBy): the lag the arbitrage leg closes
+  owner: { hsk: bigint; usd: bigint }; // owner's deposit into the vault
+  lp: { hsk: bigint; usd: bigint; widthPct: number }; // background liquidity around the stale price
+  taker: { hsk: bigint; usd: bigint };
+  gasEach: bigint; // native HSK sent from the owner to each other role for gas
+  mandate: Omit<Parameters<typeof mandateFor>[2], never>;
+}
+
+export async function deployDemo(c: Clients, tx: Tx, o: DemoOpts): Promise<World> {
+  const net = c.net;
+  const owner = (await c.account('owner')).address;
+  const addr = Object.fromEntries(await Promise.all((['agent', 'keeper', 'taker', 'lp'] as Role[]).map(async (r) => [r, (await c.account(r)).address]))) as Record<string, Address>;
+  for (const r of ['agent', 'keeper', 'taker', 'lp']) {
+    const bal = await c.pub.getBalance({ address: addr[r] });
+    if (bal < o.gasEach / 2n) await tx.pay('owner', `gas for the ${r} key`, addr[r], o.gasEach - bal);
+  }
+  const art = tokenArtifact();
+  const hsk = (await tx.deploy('owner', 'deploy dHSK (demo HSK, 18 dp)', art, ['Demo HSK', 'dHSK', 18])).address;
+  const usd = (await tx.deploy('owner', 'deploy dUSDT (demo USDT, 6 dp)', art, ['Demo USDT', 'dUSDT', 6])).address;
+  const [token0, token1] = tokenOrder(hsk, usd);
+  const hskIsToken0 = token0 === hsk;
+  const dec0 = hskIsToken0 ? 18 : 6, dec1 = hskIsToken0 ? 6 : 18;
+  const fee = 3000, spacing = 60;
+  const stale = o.fair * (1 - o.staleBy);
+  const p01 = (usdPerHsk: number) => (hskIsToken0 ? usdPerHsk : 1 / usdPerHsk);
+  await tx.send('owner', 'open HSKSwap pool dHSK/dUSDT 0.3% (stale price)', { address: net.positionManager, abi: npmAbi, functionName: 'createAndInitializePoolIfNecessary', args: [token0, token1, fee, sqrtPriceFromPrice(p01(stale), dec0, dec1)] });
+  const pool = (await c.pub.readContract({ address: net.factory, abi: factoryAbi, functionName: 'getPool', args: [token0, token1, fee] })) as Address;
+  await tx.send('owner', 'raise pool TWAP memory (observations)', { address: pool, abi: poolAbi, functionName: 'increaseObservationCardinalityNext', args: [200] });
+
+  const mint = (to: Address, t: Address, amt: bigint, who: string) => tx.send('owner', `mint ${who}`, { address: t, abi: erc20Abi, functionName: 'mint', args: [to, amt] });
+  await mint(addr.lp, hsk, o.lp.hsk, 'dHSK to the background LP');
+  await mint(addr.lp, usd, o.lp.usd, 'dUSDT to the background LP');
+  await mint(addr.taker, hsk, o.taker.hsk, 'dHSK to the taker');
+  await mint(addr.taker, usd, o.taker.usd, 'dUSDT to the taker');
+  await mint(owner, hsk, o.owner.hsk, 'dHSK to the owner');
+  await mint(owner, usd, o.owner.usd, 'dUSDT to the owner');
+
+  for (const t of [hsk, usd]) {
+    await tx.send('lp', 'LP approves the position manager', { address: t, abi: erc20Abi, functionName: 'approve', args: [net.positionManager, maxUint256] });
+    await tx.send('taker', 'taker approves the router', { address: t, abi: erc20Abi, functionName: 'approve', args: [net.router, maxUint256] });
+  }
+  const tA = tickAtPrice(p01(stale * (1 - o.lp.widthPct / 100)), dec0, dec1), tB = tickAtPrice(p01(stale * (1 + o.lp.widthPct / 100)), dec0, dec1);
+  await tx.send('lp', `background LP: ±${o.lp.widthPct}% around the stale price`, {
+    address: net.positionManager, abi: npmAbi, functionName: 'mint', args: [{
+      token0, token1, fee, tickLower: alignTick(Math.min(tA, tB), spacing, 'down'), tickUpper: alignTick(Math.max(tA, tB), spacing, 'up'),
+      amount0Desired: hskIsToken0 ? o.lp.hsk : o.lp.usd, amount1Desired: hskIsToken0 ? o.lp.usd : o.lp.hsk, amount0Min: 0n, amount1Min: 0n,
+      recipient: addr.lp, deadline: maxUint256,
+    }],
+  });
+
+  const w0 = { hskIsToken0, dec0, dec1, spacing };
+  const mandate = mandateFor(w0, o.fair, o.mandate);
+  const vault = (await tx.deploy('owner', 'deploy BallastVault (owner = this key)', vaultArtifact(), [pool, net.positionManager, net.router, !hskIsToken0, addr.agent, mandate])).address;
+  await tx.send('owner', 'owner deposits dHSK into the vault', { address: hsk, abi: erc20Abi, functionName: 'transfer', args: [vault, o.owner.hsk] });
+  await tx.send('owner', 'owner deposits dUSDT into the vault', { address: usd, abi: erc20Abi, functionName: 'transfer', args: [vault, o.owner.usd] });
+  return {
+    network: net.name, pool, vault, token0, token1, hsk, usd, hskIsToken0, dec0, dec1, fee, spacing, agent: addr.agent, owner,
+    start: { amount0: String(hskIsToken0 ? o.owner.hsk : o.owner.usd), amount1: String(hskIsToken0 ? o.owner.usd : o.owner.hsk) }, startFair: o.fair,
+  };
+}
+
+export const DEMO_DEFAULTS = (fair: number): DemoOpts => ({
+  fair, staleBy: 0.05,
+  owner: { hsk: parseUnits('10000', 18), usd: parseUnits('800', 6) },
+  lp: { hsk: parseUnits('20000', 18), usd: parseUnits('1600', 6), widthPct: 30 },
+  taker: { hsk: parseUnits('200000', 18), usd: parseUnits('20000', 6) },
+  gasEach: parseUnits('0.005', 18),
+  mandate: { stopDownPct: 12, stopUpPct: 25, maxHsk: parseUnits('20000', 18), maxUsd: parseUnits('1600', 6), maxSwapHsk: parseUnits('8000', 18), maxSwapUsd: parseUnits('700', 6) },
+});
+
+// ---------------------------------------------------------------- the market around the desk (demo takers)
+
+/// The taker trades the pool to a target USDT/HSK price (what arbitrageurs do when exchanges move).
+export async function takerMoveTo(c: Clients, tx: Tx, w: World, usdPerHsk: number, label: string): Promise<TxRecord | null> {
+  const slot0 = (await c.pub.readContract({ address: w.pool, abi: poolAbi, functionName: 'slot0' })) as readonly [bigint, number, ...unknown[]];
+  const target = sqrtPriceFromPrice(w.hskIsToken0 ? usdPerHsk : 1 / usdPerHsk, w.dec0, w.dec1);
+  if (target === slot0[0]) return null;
+  const zeroForOne = target < slot0[0];
+  const tokenIn = zeroForOne ? w.token0 : w.token1;
+  const bal = (await c.pub.readContract({ address: tokenIn, abi: erc20Abi, functionName: 'balanceOf', args: [(await c.account('taker')).address] })) as bigint;
+  return tx.send('taker', label, { address: c.net.router, abi: routerAbi, functionName: 'exactInputSingle', args: [{
+    tokenIn, tokenOut: zeroForOne ? w.token1 : w.token0, fee: w.fee, recipient: (await c.account('taker')).address,
+    amountIn: bal / 2n, amountOutMinimum: 0n, sqrtPriceLimitX96: target,
+  }] });
+}
+
+/// Two-way flow that leaves the price where it was: buy HSK with `usd` dUSDT, then sell back what was bought.
+export async function takerRoundTrip(c: Clients, tx: Tx, w: World, usd: bigint, label: string): Promise<TxRecord[]> {
+  const me = (await c.account('taker')).address;
+  const before = (await c.pub.readContract({ address: w.hsk, abi: erc20Abi, functionName: 'balanceOf', args: [me] })) as bigint;
+  const buy = await tx.send('taker', `${label}: buy`, { address: c.net.router, abi: routerAbi, functionName: 'exactInputSingle', args: [{
+    tokenIn: w.usd, tokenOut: w.hsk, fee: w.fee, recipient: me, amountIn: usd, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] });
+  const got = ((await c.pub.readContract({ address: w.hsk, abi: erc20Abi, functionName: 'balanceOf', args: [me] })) as bigint) - before;
+  const sell = await tx.send('taker', `${label}: sell`, { address: c.net.router, abi: routerAbi, functionName: 'exactInputSingle', args: [{
+    tokenIn: w.hsk, tokenOut: w.usd, fee: w.fee, recipient: me, amountIn: got, amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] });
+  return [buy, sell];
+}
+
+export { sqrtPriceAtTick };

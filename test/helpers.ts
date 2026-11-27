@@ -1,0 +1,36 @@
+// Fork-test plumbing: Hardhat's well-known dev keys (public, hold nothing), time travel, revert matching.
+import assert from 'node:assert/strict';
+import { keccak256, toBytes, type Address } from 'viem';
+import { networkFromEnv } from '../src/config.js';
+import { clients, type Clients } from '../src/wallet.js';
+
+const ROLES = ['owner', 'agent', 'keeper', 'taker', 'lp'] as const;
+
+/// Test keys derived from a public label (they hold nothing anywhere real); the fork funds them with gas.
+export async function forkClients(): Promise<Clients> {
+  for (const r of ROLES) process.env[`${r.toUpperCase()}_KEY`] = keccak256(toBytes(`ballast-fork-test:${r}`));
+  process.env.BALLAST_NETWORK = 'fork';
+  const c = clients(networkFromEnv());
+  for (const r of ROLES) await c.pub.request({ method: 'hardhat_setBalance' as any, params: [(await c.account(r)).address, '0x56BC75E2D63100000'] as any });
+  return c;
+}
+
+export async function warp(c: Clients, seconds: number) {
+  await c.pub.request({ method: 'evm_increaseTime' as any, params: [seconds] as any });
+  await c.pub.request({ method: 'evm_mine' as any, params: [] as any });
+}
+export const snapshot = (c: Clients) => c.pub.request({ method: 'evm_snapshot' as any, params: [] as any }) as Promise<string>;
+export const revertTo = (c: Clients, id: string) => c.pub.request({ method: 'evm_revert' as any, params: [id] as any });
+
+/// Asserts that `p` reverts with the named custom error (or a message containing it).
+export async function reverts(p: Promise<unknown>, name: string) {
+  try { await p; } catch (e: any) {
+    const seen: string[] = [];
+    for (let x = e; x; x = x.cause) { if (x.data?.errorName) seen.push(x.data.errorName); if (x.shortMessage) seen.push(x.shortMessage); if (x.message) seen.push(x.message); }
+    assert.ok(seen.some((s) => s.includes(name)), `expected ${name}, got: ${seen.join(' | ').slice(0, 400)}`);
+    return;
+  }
+  assert.fail(`expected revert ${name}, but it succeeded`);
+}
+
+export const addrOf = async (c: Clients, r: Parameters<Clients['account']>[0]): Promise<Address> => (await c.account(r)).address;
