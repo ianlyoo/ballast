@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { before, describe, it } from 'node:test';
-import { parseAbiItem, parseEventLogs, type Address, type Hex, type Log } from 'viem';
+import { keccak256, parseAbiItem, parseEventLogs, toBytes, type Address, type Hex, type Log } from 'viem';
 import { erc20Abi, npmAbi, poolAbi, vaultArtifact } from '../src/abi.js';
 import { Desk, type Snapshot } from '../src/desk.js';
 import { Ledger } from '../src/ledger.js';
@@ -52,6 +52,10 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
   it('the desk quotes through the real position manager (one inventory trade, one mint)', async () => {
     const { action, entry } = await desk.tick();
     assert.equal(action.kind, 'rebalance');
+    // the ledger keeps the exact note signed into the decision: its JSON, as stored, hashes to noteHash
+    const stored = JSON.parse(readFileSync(desk.ledger.file, 'utf8').trim().split('\n').at(-1)!);
+    assert.equal(keccak256(toBytes(JSON.stringify(stored.note))), stored.noteHash);
+    assert.equal(stored.noteHash, entry.noteHash);
     const onChain = await agentGasOnChain(c, tx);
     assert.ok(onChain > 0n);
     assert.ok(Math.abs(entry.nav!.gasUsd - (Number(onChain) / 1e18) * FAIR) < 1e-12, 'the mark after the quote counts its own receipt');

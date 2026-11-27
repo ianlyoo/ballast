@@ -146,8 +146,8 @@ const view = (s: Snapshot) => {
   return { ...pnl, stopped: s.state.stopped, idleHsk: Number(hsk) / 1e18, idleUsd: Number(usd) / 1e6,
     position: s.state.position ? { tickLower: s.state.position.tickLower, tickUpper: s.state.position.tickUpper } : null };
 };
-// Second benchmark: the same pre-crash vault (idle tokens + the same position) left alone, with no exit.
-// This is what the exit is for; "vs holding" alone hides it, because holding never bought on the way down.
+// A MODEL, not a measurement: the same pre-crash vault (idle tokens + the same position) left alone, with no
+// exit, marked at the final exchange price. Its assumptions are written into the summary next to the figure.
 function noStopValue(s: Snapshot, usdPerHsk: number): number | null {
   const p = s.state.position;
   if (!p || p.liquidity === undefined) return null;
@@ -158,10 +158,30 @@ function noStopValue(s: Snapshot, usdPerHsk: number): number | null {
   return (Number(h) / 1e18) * usdPerHsk + Number(u) / 1e6;
 }
 const noStop = beforeStress ? noStopValue(beforeStress, last) : null;
+// what was observed: HSK exposure (idle + position principal + owed fees) before the crash and at the final mark
+const hskHeld = (s: Snapshot) => {
+  const p = s.state.position;
+  const x = w.hskIsToken0 ? s.state.bal0 + (p ? p.amount0 + p.fees0 : 0n) : s.state.bal1 + (p ? p.amount1 + p.fees1 : 0n);
+  return Number(x) / 1e18;
+};
+// the replay as played, from the rows it consumed (not the excerpt's bounds)
+const played = Array.from({ length: flow }, (_, k) => tape.excerpt.swaps[k % tape.excerpt.swaps.length]);
+const closes = path.steps.filter((s: any) => s.source === 'gate-4h').map((s: any) => Date.parse(s.label.match(/(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})Z/)[1] + 'Z'));
 const summary = {
   network: net.name, chainId: net.chainId, vault: w.vault, pool: w.pool, vaultLink: addressLink(net, w.vault), poolLink: addressLink(net, w.pool),
-  flow: { source: tape.source, fromBlock: tape.excerpt.fromBlock, toBlock: tape.excerpt.toBlock, replayed: flow, week: tape.week },
-  beforeStress: beforeStress && view(beforeStress), end: view(end), noStopUsd: noStop,
+  flow: { source: tape.source, replayed: flow, distinct: new Set(played.map((s: any) => s.tx)).size,
+    playedFromBlock: Math.min(...played.map((s: any) => s.block)), playedToBlock: Math.max(...played.map((s: any) => s.block)),
+    excerptFromBlock: tape.excerpt.fromBlock, excerptToBlock: tape.excerpt.toBlock, week: tape.week },
+  prices: { steps: path.steps.length, realCloses: closes.length, firstClose: new Date(Math.min(...closes)).toISOString(), lastClose: new Date(Math.max(...closes)).toISOString(),
+    spanHours: (Math.max(...closes) - Math.min(...closes)) / 3_600_000 },
+  beforeStress: beforeStress && view(beforeStress), end: view(end),
+  exposure: beforeStress && { hskBeforeCrash: hskHeld(beforeStress), hskAtEnd: hskHeld(end) },
+  noExitModel: noStop === null ? null : { usd: noStop, assumptions: [
+    'the pre-crash position and idle tokens are left untouched to the end',
+    'the pool ends at the final exchange price (no lag, no arbitrage gap)',
+    'fees stop at their pre-crash amount: no fees are modelled while the price falls',
+    'principal from V3 liquidity math at that price, not from a replayed pool',
+  ] },
   refusals: refusals.map((r) => ({ label: r.label, error: r.error, link: r.link })),
   txCount: tx.log.length, gasUsed: tx.gas, ownerHskSpent: formatEther(gas0 - gas1),
   txs: tx.log.map((r) => ({ label: r.label, link: r.link, gasUsed: r.gasUsed, role: r.role, ...(r.error ? { error: r.error } : {}) })),
@@ -172,7 +192,8 @@ console.log('\n3. Result (USDT at one exchange price; agent gas counted once)');
 if (beforeStress) console.log(`  before the crash, at ${beforeStress.fair}: value ${f(beforeStress.navUsd)} (principal ${f(beforeStress.principalUsd)} + fees ${f(beforeStress.feesUsd)}), gas ${(beforeStress.gasUsd / beforeStress.fair).toFixed(5)} HSK; vs holding ${f(beforeStress.vsHoldUsd)} (${beforeStress.vsHoldPct.toFixed(2)}%), vs net capital in ${f(beforeStress.vsCapitalUsd)}`);
 console.log(`  vault now holds ${summary.end.idleHsk.toFixed(1)} mWHSK + ${summary.end.idleUsd.toFixed(2)} mUSDT${summary.end.position ? ' and a position' : ', no position'}; stopped=${end.state.stopped}`);
 console.log(`  after the crash, at ${end.fair}: value ${f(end.navUsd)}, fees ${f(end.feesUsd)}, gas ${(end.gasUsd / end.fair).toFixed(5)} HSK; vs holding ${f(end.vsHoldUsd)} (${end.vsHoldPct.toFixed(2)}%), vs net capital in ${f(end.vsCapitalUsd)}`);
-if (noStop !== null) console.log(`  same position with no exit: ${f(noStop)}; the exit kept ${f(end.navUsd - noStop)} (${(((end.navUsd - noStop) / noStop) * 100).toFixed(2)}%)`);
+if (summary.exposure) console.log(`  observed: HSK held ${summary.exposure.hskBeforeCrash.toFixed(1)} before the crash, ${summary.exposure.hskAtEnd.toFixed(1)} at the final mark`);
+if (noStop !== null) console.log(`  model (not measured): the same position with no exit would mark at ${f(noStop)}, ${f(end.navUsd - noStop)} from the final value; assumptions in summary.json`);
 for (const r of refusals) console.log(`  refused on chain: ${r.label} ${r.link}`);
 console.log(`  ${tx.log.length} transactions, ${tx.gas} gas, ${formatEther(gas0 - gas1)} HSK spent by the owner key (incl. gas sent to the other roles)`);
 console.log(`  vault ${summary.vaultLink}\n  ledger ${runDir}/ledger.jsonl`);

@@ -7,6 +7,7 @@ export interface Entry {
   kind: string; // hold | rebalance | exit | stopOut | chat | setup | market
   reason: string;
   noteHash?: string;
+  note?: Record<string, unknown>; // the exact object whose JSON is hashed into noteHash (re-hash it to check)
   txs?: { label: string; hash: string; link: string; gasWei?: string }[];
   nav?: Pnl;
   facts?: Record<string, unknown>;

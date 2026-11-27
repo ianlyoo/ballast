@@ -167,7 +167,7 @@ export class Desk {
     if (txs.length) after = await this.snapshot(q.price, q.at).catch((e) => { error ??= classify(e).code; return null; });
     const nav = after ? (({ state: _s, tokenId: _t, fees: _f, counters: _c, ...n }) => n)(after) : undefined;
     const entry = this.ledger.add({
-      kind: action.kind, reason: `${reason ?? action.reason}${error ? ` Interrupted: ${error}.` : ''}`, noteHash, txs, nav,
+      kind: action.kind, reason: `${reason ?? action.reason}${error ? ` Interrupted: ${error}.` : ''}`, noteHash, note, txs, nav,
       facts: { ...action.facts, quote: q, ...(error ? { error } : {}) },
     });
     if (error) throw new CodedError(error);
