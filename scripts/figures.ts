@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatEther, parseEther } from 'viem';
-import { TxJournal } from '../src/journal.js';
+import { refusalOf, TxJournal } from '../src/journal.js';
 
 const RUN = process.env.RUN ?? 'runs/testnet-3';
 const FORK_RUN = process.env.FORK_RUN ?? 'runs/testnet-3-fork';
@@ -26,7 +26,8 @@ const summary = json(join(RUN, 'summary.json'));
 const world = json(join(RUN, 'world.json'));
 const ledger = jsonl(join(RUN, 'ledger.jsonl'));
 const journal = new TxJournal(join(RUN, 'journal.jsonl'));
-const settled = journal.latest().filter((l) => l.status !== 'submitted');
+const settled = journal.receipts();
+const refused = settled.filter((l) => l.status === 'reverted' && refusalOf(l)).length, otherReverts = settled.filter((l) => l.status === 'reverted').length - refused;
 const fees = (roles: string[]) => settled.filter((l) => roles.includes(l.role)).reduce((a, l) => a + BigInt(l.gasWei ?? 0), 0n);
 const roles = [...new Set(settled.map((l) => l.role))].sort();
 const allFees = fees(roles), agentFees = fees(['agent']);
@@ -35,7 +36,7 @@ const times = settled.map((l) => l.t).sort();
 
 const outlayGap = parseEther(summary.ownerHskSpent) - fees(['owner']); // the decimal string, to the wei
 const run = [
-  `\`${RUN}/\` (${kst(times[0])}–${kst(times.at(-1)!).slice(11)} KST): ${settled.length} transactions with receipts (${settled.filter((l) => l.status !== 'success').length} refused on chain, kept), ${(Number(gasUnits) / 1e6).toFixed(2)}M gas. Vault [\`${short(world.vault)}\`](${EXPLORER}/address/${world.vault}).`,
+  `\`${RUN}/\` (${kst(times[0])}–${kst(times.at(-1)!).slice(11)} KST): ${settled.length} transactions with receipts (${refused} refused on chain, kept${otherReverts ? `; ${otherReverts} other reverts` : ''}), ${(Number(gasUnits) / 1e6).toFixed(2)}M gas. Vault [\`${short(world.vault)}\`](${EXPLORER}/address/${world.vault}).`,
   '',
   `- **Network fees**, every receipt in \`journal.jsonl\` summed once: **${hsk(allFees)}**; of that, the agent key's own: **${hsk(agentFees)}** (${roles.map((r) => `${r} ${formatEther(fees([r]))}`).join(' · ')}).`,
   `- **Owner cash outlay**, the owner key's balance change over the run: ${summary.ownerHskSpent} HSK; its own fees were ${formatEther(fees(['owner']))} HSK${outlayGap > 0n ? `, and the other ${formatEther(outlayGap)} HSK went to the other keys as gas money (still held by them or spent as their fees above)` : ''}. It is shown apart because it is not a cost of the strategy.`,
@@ -119,7 +120,7 @@ const dep = json('runs/mainnet-deploy-estimate.json');
 const deploy = `The mainnet deploy, priced by the dry run on ${dep.at.slice(0, 10)} (mainnet block ${dep.block}, \`runs/mainnet-deploy-estimate.json\`): ${(Number(dep.gas) / 1e6).toFixed(2)}M gas at ${(Number(dep.gasPriceWei) / 1e9).toFixed(0)} gwei = **${Number(dep.hsk).toFixed(2)} HSK**.`;
 
 // ---------------------------------------------------------------- the superseded run the round-1 review read
-const t2 = new TxJournal('runs/testnet-2/journal.jsonl').latest().filter((l) => l.status !== 'submitted');
+const t2 = new TxJournal('runs/testnet-2/journal.jsonl').receipts();
 const earlier = `**Earlier runs, superseded.** \`runs/testnet-2/\` is the run the first review read (before its fixes); its files are unchanged except \`journal.jsonl\`, rebuilt from its ${t2.length} receipts by \`scripts/receipts.ts\`. \`runs/testnet-1/\` predates the design verdict. Both are kept as evidence, not as results.`;
 
 // ---------------------------------------------------------------- write

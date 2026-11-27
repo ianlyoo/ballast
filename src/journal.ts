@@ -21,6 +21,10 @@ export interface JournalLine {
   replaces?: string; // a mined transaction that took another's nonce points back at it (with `replacement`)
 }
 
+/// The refusal a reverted line was sent to hit, if it was a deliberate one (the field, or for journals written
+/// before it existed, the label Tx.refused gives it).
+export const refusalOf = (l: JournalLine): string | undefined => l.refusal ?? /→ refused: (\w+)$/.exec(l.label)?.[1];
+
 const read = (f: string): JournalLine[] => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const key = (l: Pick<JournalLine, 'chainId' | 'hash'>) => `${l.chainId}:${l.hash.toLowerCase()}`;
 
@@ -52,6 +56,10 @@ export class TxJournal {
     }
     return [...m.values()];
   }
+
+  /// The mined transactions: one per receipt (a replacement that mined is one; the original it replaced, a
+  /// signed or a submitted line, has no receipt of its own).
+  receipts(): JournalLine[] { return this.latest().filter((l) => l.status === 'success' || l.status === 'reverted'); }
 
   pending(chainId: number): JournalLine[] { return this.latest().filter((l) => l.chainId === chainId && UNSETTLED.includes(l.status)); }
 

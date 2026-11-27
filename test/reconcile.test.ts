@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { serializeTransaction, TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
-import { TxJournal } from '../src/journal.js';
+import { refusalOf, TxJournal } from '../src/journal.js';
 import { Tx } from '../src/setup.js';
 import type { Clients } from '../src/wallet.js';
 
@@ -102,5 +102,22 @@ describe('a price-dependent send is not signed after its price expires', () => {
     } finally { Date.now = realNow; }
     assert.equal(signed, 0, 'not signed');
     assert.deepEqual(j.lines(), [], 'nothing journaled or broadcast');
+  });
+});
+
+describe('journal: what counts as a receipt', () => {
+  it('only mined lines are receipts; a deliberate refusal is a reverted receipt that names its refusal', () => {
+    const j = new TxJournal(), base = { chainId: 133, role: 'agent' };
+    j.add({ ...base, hash: '0x01', label: 'never answered', status: 'signed', nonce: 1 });
+    j.add({ ...base, hash: '0x02', label: 'still waiting', status: 'submitted', nonce: 2 });
+    j.add({ ...base, hash: '0x03', label: 'lost its nonce', status: 'submitted', nonce: 3 });
+    j.add({ ...base, hash: '0x04', label: 'lost its nonce (cancelled at nonce 3)', status: 'success', gasWei: '5', replaces: '0x03', replacement: 'cancelled' });
+    j.add({ ...base, hash: '0x05', label: 'a rebalance', status: 'success', gasWei: '7' });
+    j.add({ ...base, hash: '0x06', label: 'too narrow → refused: BadRange', status: 'reverted', gasWei: '3', refusal: 'BadRange' });
+    j.add({ ...base, hash: '0x07', label: 'an older journal\'s refusal → refused: IsStopped', status: 'reverted', gasWei: '2' });
+    j.add({ ...base, hash: '0x08', label: 'an unexpected revert', status: 'reverted', gasWei: '1' });
+    const r = j.receipts();
+    assert.deepEqual(r.map((l) => l.hash), ['0x04', '0x05', '0x06', '0x07', '0x08']);
+    assert.deepEqual(r.filter((l) => l.status === 'reverted').map(refusalOf), ['BadRange', 'IsStopped', undefined]);
   });
 });
