@@ -29,9 +29,6 @@ export function replacementKind(ours: { to?: Address | null; data?: Hex; value?:
   return 'replaced';
 }
 
-/// How far past the block a transaction was signed at reconcile looks for whatever used its nonce.
-const REPLACEMENT_SCAN_BLOCKS = 2_000;
-
 /// Sends as a role, through one gate and one journal. Every transaction is signed here, journaled (hash,
 /// nonce, the signed bytes) and only then broadcast, so a node that accepts it while the answer is lost
 /// still leaves a record. Nothing is signed for a key while an earlier send of that key is unsettled, for
@@ -122,15 +119,18 @@ export class Tx {
     return rec;
   }
 
-  /// The transaction `from` mined at `nonce`, looked for from the block ours was signed at.
-  private async minedAt(from: Address, nonce: number, fromBlock: bigint): Promise<Mined | null> {
-    const latest = await this.c.pub.getBlockNumber({ cacheTime: 0 });
-    for (let b = fromBlock; b <= latest && b < fromBlock + BigInt(REPLACEMENT_SCAN_BLOCKS); b++) {
-      const blk = await this.c.pub.getBlock({ blockNumber: b, includeTransactions: true });
-      const t = blk.transactions.find((x: any) => x.from.toLowerCase() === from.toLowerCase() && x.nonce === nonce);
-      if (t) return t as unknown as Mined;
-    }
-    return null;
+  /// The transaction `from` mined at `nonce`: in the block where the account's mined nonce count first passed
+  /// it, found by bisection on that count between the block ours was signed at and the head (however late it
+  /// mined, a few dozen reads).
+  private async minedAt(from: Address, nonce: number, signedAt: bigint): Promise<Mined | null> {
+    const count = (blockNumber: bigint) => this.c.pub.getTransactionCount({ address: from, blockNumber });
+    let hi = await this.c.pub.getBlockNumber({ cacheTime: 0 });
+    if ((await count(hi)) <= nonce) return null;
+    let lo = signedAt > 0n ? signedAt - 1n : 0n;
+    if ((await count(lo)) > nonce) lo = 0n; // used before we signed (another process): search from genesis
+    while (hi - lo > 1n) { const mid = (lo + hi) / 2n; if ((await count(mid)) > nonce) hi = mid; else lo = mid; }
+    const blk = await this.c.pub.getBlock({ blockNumber: hi, includeTransactions: true });
+    return (blk.transactions.find((x: any) => x.from.toLowerCase() === from.toLowerCase() && x.nonce === nonce) as unknown as Mined) ?? null;
   }
 
   /// Settle every journaled transaction not yet settled on this chain: by its own receipt, or by whatever mined

@@ -3,13 +3,16 @@
 //   npx tsx --test test/reconcile.test.ts
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
+import { serializeTransaction, TransactionNotFoundError, TransactionReceiptNotFoundError, type Hex } from 'viem';
 import { TxJournal } from '../src/journal.js';
 import { Tx } from '../src/setup.js';
 import type { Clients } from '../src/wallet.js';
 
 const FROM = '0x00000000000000000000000000000000000000f1';
-const OURS = `0x${'11'.repeat(32)}` as Hex, THEIRS = `0x${'22'.repeat(32)}` as Hex, RAW = '0x02aa' as Hex;
+const OURS = `0x${'11'.repeat(32)}` as Hex, THEIRS = `0x${'22'.repeat(32)}` as Hex;
+// signed bytes in the right shape (an unusable signature: nothing here reaches a chain)
+const RAW = serializeTransaction({ chainId: 133, type: 'eip1559', nonce: 5, to: '0x00000000000000000000000000000000000000b2', value: 1n, gas: 21_000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n },
+  { r: `0x${'01'.repeat(32)}`, s: `0x${'02'.repeat(32)}`, yParity: 0 });
 
 /// A node whose answers the test scripts: receipts by hash, the account's mined nonce count by block, the
 /// transactions in each block, and what it says about a hash it may not know.
@@ -52,5 +55,17 @@ describe('reconcile: a node that does not know a transaction proves nothing', ()
     const l = j.latest()[0];
     assert.equal(l.status, 'success');
     assert.equal(j.gasWei(133, ['agent']), 20n, 'its fee is counted');
+  });
+});
+
+describe('reconcile: a replacement is found however late it mined', () => {
+  it('signed at block 10, the nonce used by another transaction at block 2010: found in one pass, in a few reads', async () => {
+    const j = journalWith(5, 10n);
+    const n = node({ head: 2011n, receipts: { [THEIRS]: { gas: 30n, block: 2010n } }, countAt: (b) => (b >= 2010n ? 6 : 5), blocks: { 2010: [{ hash: THEIRS, nonce: 5 }] } });
+    assert.deepEqual(await new Tx(n.c, true, j).reconcile(), [], 'settled: the desk is free to act (and to pull)');
+    assert.ok(n.calls.blocks + n.calls.counts < 40, `${n.calls.blocks} block and ${n.calls.counts} nonce reads`);
+    const ours = j.latest().find((l) => l.hash === OURS)!;
+    assert.deepEqual([ours.status, ours.by], ['replaced', THEIRS]);
+    assert.equal(j.gasWei(133, ['agent']), 30n);
   });
 });
