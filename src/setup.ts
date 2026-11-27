@@ -16,8 +16,9 @@ import type { Clients, Role } from './wallet.js';
 export interface TxRecord { label: string; hash: Hex; link: string; gasUsed: bigint; gasWei: bigint; role: Role; error?: string }
 
 type Call = { address: Address; abi: Abi | readonly unknown[]; functionName: string; args?: readonly unknown[]; value?: bigint;
-  gas?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }; // a bounded send: at most gas × maxFeePerGas
-type Raw = { to?: Address; data?: Hex; value?: bigint; gas?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint };
+  gas?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint; // a bounded send: at most gas × maxFeePerGas
+  notAfter?: number }; // ms epoch: a price-dependent send is not signed after the price it rests on expires
+type Raw = { to?: Address; data?: Hex; value?: bigint; gas?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint; notAfter?: number };
 type Mined = { hash: Hex; from: Address; to: Address | null; input: Hex; value: bigint; nonce: number };
 
 /// How the transaction mined at a nonce relates to the one we signed for it (viem's rule for its own wait):
@@ -43,12 +44,14 @@ export class Tx {
   /// The broadcast itself (a test can lose its answer).
   protected async broadcast(raw: Hex): Promise<void> { await this.c.pub.sendRawTransaction({ serializedTransaction: raw }); }
 
-  private async submit(role: Role, label: string, call: Raw, refusal?: string): Promise<Hex> {
+  private async submit(role: Role, label: string, { notAfter, ...call }: Raw, refusal?: string): Promise<Hex> {
     const w = await this.c.wallet(role);
     const from = w.account.address;
     if ((await this.reconcile()).some((l) => l.from?.toLowerCase() === from.toLowerCase())) throw new CodedError('tx:unsettled');
     const nonce = await this.c.pub.getTransactionCount({ address: from, blockTag: 'pending' });
     const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, ...call, nonce } as any);
+    // the reads above can be slow: the deadline is checked after them, before anything is signed or committed
+    if (notAfter !== undefined && Date.now() > notAfter) throw new CodedError('quote:expired');
     const raw = await w.signTransaction(req as any);
     const hash = keccak256(raw);
     const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
@@ -60,7 +63,7 @@ export class Tx {
   }
 
   async send(role: Role, label: string, req: Call): Promise<TxRecord> {
-    const { address, abi, functionName, args, value, ...bound } = req;
+    const { address, abi, functionName, args, value, ...bound } = req; // bound: gas, fee cap, deadline
     const hash = await this.submit(role, label, { to: address, data: encodeFunctionData({ abi: abi as Abi, functionName, args: args ?? [] }), value, ...bound });
     return this.wait(role, label, hash);
   }

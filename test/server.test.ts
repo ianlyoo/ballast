@@ -42,8 +42,8 @@ function harness(settingsFile = join(mkdtempSync(join(tmpdir(), 'ballast-set-'))
   const v = { paused: false, stopped: false, stopCount: 0, tokenId: 0n, bal: { [W.hsk]: 0n, [W.usd]: 0n } as Record<string, bigint>, position: null as null | { amount0: bigint; amount1: bigint; fees0: bigint; fees1: bigint } };
   const c = { net: { chainId: 133 }, pub: { readContract: async ({ functionName, address }: { functionName: string; address: string }) =>
     (functionName === 'getMandate' ? mandate : functionName === 'balanceOf' ? v.bal[address] : functionName in v ? (v as any)[functionName] : 0n) } } as unknown as Clients;
-  const tx = { send: async (role: string, label: string, call: { functionName: string; args?: readonly unknown[] }) => {
-    sends.push({ role, fn: call.functionName, args: call.args ?? [] });
+  const tx = { send: async (role: string, label: string, call: { functionName: string; args?: readonly unknown[]; notAfter?: number }) => {
+    sends.push({ role, fn: call.functionName, args: call.args ?? [], ...(call.notAfter !== undefined ? { notAfter: call.notAfter } : {}) });
     return { label, hash: `0x${String(sends.length).padStart(64, '0')}`, link: 'stub', gasUsed: 0n, gasWei: 0n, role };
   } } as unknown as Tx;
   const store = new SettingsStore(settingsFile, 133, W.vault);
@@ -215,6 +215,11 @@ describe('desk server: owner-signing boundary', () => {
     h.advance(11_000);
     assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'expired');
     assert.equal(h.sends.length, 0);
+    // confirmed in time, the send itself carries that expiry into signing (Tx checks it after preparing)
+    h.setQuote({ ...replayQuote(0.08), at: Math.floor(Date.now() / 1000) + 11 - 20 });
+    const again = (await post('/api/chat', trusted(a), { text: 'Set my stop 8% below and 25% above' })).body.pending;
+    await post('/api/confirm', trusted(a), { id: again.id, digest: again.digest });
+    assert.deepEqual(h.sends.map((x: any) => [x.fn, x.notAfter]), [['setStopBand', again.expiresAt]]);
   });
 
   it('resume names the stop it lifts: previewed calls are re-resolved at confirmation, and a newer stop needs a new preview', async () => {

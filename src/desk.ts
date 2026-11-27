@@ -171,7 +171,7 @@ export class Desk {
     const noteHash = keccak256(toBytes(JSON.stringify(note, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))));
     const txs: Sent[] = [];
     let reason: string | undefined, error: string | undefined;
-    try { reason = await this.execute(action, noteHash, snap.fees, txs); } catch (e) { error = classify(e).code; }
+    try { reason = await this.execute(action, noteHash, snap.fees, txs, (q.at + MAX_QUOTE_AGE_S) * 1000); } catch (e) { error = classify(e).code; }
     if (action.kind === 'exit' && txs.length === 0 && !error) action = { kind: 'hold', reason: reason ?? action.reason, facts: action.facts };
     let after: Snapshot | null = snap;
     if (txs.length) after = await this.snapshot(q.price, q.at).catch((e) => { error ??= classify(e).code; return null; });
@@ -184,7 +184,7 @@ export class Desk {
     return { action, entry };
   }
 
-  private async send(label: string, functionName: string, args: unknown[], bound?: { gas: bigint } & FeeCap): Promise<Sent> {
+  private async send(label: string, functionName: string, args: unknown[], bound?: { gas: bigint; notAfter: number } & FeeCap): Promise<Sent> {
     const r = await this.tx.send('agent', label, { address: this.cfg.vault, abi: this.vaultAbi, functionName, args, ...bound });
     return { label: r.label, hash: r.hash, link: r.link, gasWei: r.gasWei.toString() };
   }
@@ -204,7 +204,9 @@ export class Desk {
 
   /// Sends the action's legs, pushing each into `txs` as its receipt arrives. A hold sends nothing: its reason
   /// and inputs are recorded in the desk's ledger only. Returns a replacement reason, if any.
-  private async execute(a: Action, noteHash: Hex, fees: FeeCap, txs: Sent[]): Promise<string | undefined> {
+  /// `notAfter` is when the quote the action was priced at expires: a rebalance is not signed after it (setup.ts).
+  /// An exit is not held back by it: the pull reads no price, and the sale is bounded by the TWAP on chain.
+  private async execute(a: Action, noteHash: Hex, fees: FeeCap, txs: Sent[], notAfter: number): Promise<string | undefined> {
     if (a.kind === 'hold') return undefined;
     if (a.kind === 'exit') {
       // exit = two receipts: pull all liquidity (the vault stops), then sell the risk token within the TWAP bound
@@ -223,7 +225,7 @@ export class Desk {
     };
     const label = [a.close ? 'close' : null, a.swap ? 'inventory trade' : null, a.mint ? 'quote liquidity' : null].filter(Boolean).join(' + ');
     // sent at the gas limit and fee cap the budget check priced, so it cannot eat into the exit reserve
-    txs.push(await this.send(label, 'rebalance', [p], { gas: REBALANCE_GAS_LIMIT, ...fees }));
+    txs.push(await this.send(label, 'rebalance', [p], { gas: REBALANCE_GAS_LIMIT, ...fees, notAfter }));
     return undefined;
   }
 }

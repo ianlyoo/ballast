@@ -25,6 +25,7 @@ interface PendingAction extends PendingView {
   session: string;
   /// what must still hold at the confirmation (the call list again, or its shape), compared with `seen`
   recheck?: () => Promise<string>; seen?: string;
+  until?: number; // when the price the action was computed from expires: no call is signed after it
 }
 export interface ChatReply { reply: string; intent: Intent; pending?: PendingView; parsedBy?: string }
 
@@ -44,8 +45,8 @@ export class Chat {
     return (await this.c.pub.readContract({ address: this.w.vault, abi: this.V, functionName: 'getMandate' })) as Mandate;
   }
 
-  private ownerSend(label: string, functionName: string, args: unknown[]) {
-    return this.tx.send('owner', label, { address: this.w.vault, abi: this.V, functionName, args });
+  private ownerSend(label: string, functionName: string, args: unknown[], notAfter?: number) {
+    return this.tx.send('owner', label, { address: this.w.vault, abi: this.V, functionName, args, notAfter });
   }
   private read<T>(functionName: string, args: unknown[] = [], address: Address = this.w.vault, abi: any = this.V): Promise<T> {
     return this.c.pub.readContract({ address, abi, functionName, args }) as Promise<T>;
@@ -176,7 +177,7 @@ export class Chat {
     const digest = createHash('sha256').update(json({ chainId: this.c.net.chainId, vault: this.w.vault, calls })).digest('hex');
     const view = { id, digest, summary, calls, expiresAt: Math.min(this.now() + PENDING_TTL_MS, o.until ?? Infinity) };
     const seen = o.recheck ? await o.recheck() : undefined;
-    this.pending.set(id, { ...view, session, recheck: o.recheck, seen });
+    this.pending.set(id, { ...view, session, recheck: o.recheck, seen, until: o.until });
     return { intent, reply: `${summary} This is an on-chain change by the owner: confirm to sign it.`, pending: JSON.parse(json(view)) };
   }
 
@@ -209,7 +210,7 @@ export class Chat {
         if (amount === 0n) continue;
         args = [call.args[0], call.args[1], amount];
       }
-      txs.push(await this.ownerSend(call.label, call.fn, args as unknown[]));
+      txs.push(await this.ownerSend(call.label, call.fn, args as unknown[], p.until));
     }
     this.desk.ledger.add({ kind: 'owner', reason: p.summary, txs: txs.map((t) => ({ label: t.label, hash: t.hash, link: t.link })) });
     return txs;

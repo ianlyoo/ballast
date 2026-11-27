@@ -85,3 +85,22 @@ describe('reconcile: a replacement is settled by one durable write', () => {
     assert.equal(j.gasWei(133, ['agent']), 30n);
   });
 });
+
+describe('a price-dependent send is not signed after its price expires', () => {
+  it('a deadline that passes while the send is being prepared stops it before signing; nothing is journaled', async () => {
+    let clock = 1_795_759_340_000, signed = 0;
+    const n = node({ head: 12n, receipts: {}, countAt: () => 5 });
+    const wallet = { account: { address: FROM }, chain: {}, prepareTransactionRequest: async (r: object) => { clock += 31_000; return r; },
+      signTransaction: async () => { signed++; return RAW; } };
+    const c = { ...n.c, wallet: async () => wallet } as unknown as Clients;
+    const j = new TxJournal();
+    const realNow = Date.now; Date.now = () => clock;
+    try {
+      const notAfter = clock + 30_000; // a quote 0 s old at the decision, 31 s old once the send is prepared
+      await assert.rejects(new Tx(c, true, j).send('agent', 'rebalance', { address: FROM, abi: [{ type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'nonpayable' }], functionName: 'f', notAfter }),
+        (e: any) => e.code === 'quote:expired');
+    } finally { Date.now = realNow; }
+    assert.equal(signed, 0, 'not signed');
+    assert.deepEqual(j.lines(), [], 'nothing journaled or broadcast');
+  });
+});

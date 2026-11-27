@@ -53,9 +53,9 @@ describe('desk: the price a decision acts on', () => {
   /// A desk on stubs whose first chain read takes `slowMs`; the feed's quotes are dated `ages` seconds before "now".
   function rig(slowMs: number, ages: number[]) {
     let clock = T0, reads = 0;
-    const sends: string[] = [], quotes: FairQuote[] = [];
+    const sends: string[] = [], quotes: FairQuote[] = [], deadlines: (number | undefined)[] = [];
     const feed = { next: async () => { const q = { price: 0.08, source: 'test', at: clock / 1000 - ages[quotes.length] }; quotes.push(q); return q; } };
-    const tx = { reconcile: async () => [], send: async (_r: string, label: string) => { sends.push(label); return { label, hash: '0x1', link: '', gasWei: 0n }; } } as unknown as Tx;
+    const tx = { reconcile: async () => [], send: async (_r: string, label: string, req: { notAfter?: number }) => { sends.push(label); deadlines.push(req.notAfter); return { label, hash: '0x1', link: '', gasWei: 0n }; } } as unknown as Tx;
     const desk = new Desk({ net: { chainId: 133 } } as unknown as Clients, { vault: '0x00000000000000000000000000000000000000a1', hskIsToken0: false },
       feed, new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-desk-')), 'l.jsonl')), { ...DEFAULT_SETTINGS }, tx);
     desk.snapshot = async (fair: number, at?: number) => {
@@ -64,7 +64,7 @@ describe('desk: the price a decision acts on', () => {
         navUsd: 0, principalUsd: 0, feesUsd: 0, capitalUsd: 0, holdUsd: 0, gasUsd: 0, vsCapitalUsd: 0, vsHoldUsd: 0, vsHoldPct: 0 } as any;
     };
     const realNow = Date.now;
-    return { desk, sends, quotes, run: async () => { Date.now = () => clock; try { return await desk.tick(); } finally { Date.now = realNow; } } };
+    return { desk, sends, quotes, deadlines, run: async () => { Date.now = () => clock; try { return await desk.tick(); } finally { Date.now = realNow; } } };
   }
 
   it('a quote that aged past the limit during the chain reads is replaced before anything is sent', async () => {
@@ -74,6 +74,7 @@ describe('desk: the price a decision acts on', () => {
     assert.equal(r.quotes.length, 2, 'priced again after the slow read');
     assert.equal((entry.facts as any).quote.at, r.quotes[1].at, 'the decision and its note use the fresh quote');
     assert.equal(r.sends.length, 1);
+    assert.deepEqual(r.deadlines, [(r.quotes[1].at + MAX_QUOTE_AGE_S) * 1000], 'the send carries the quote\'s expiry into signing');
   });
 
   it('if the replacement is stale too, it holds and sends nothing', async () => {
