@@ -1,0 +1,21 @@
+{
+ "network": "testnet",
+ "pool": "0xf7455696E2c27715a9EAB727584161fF78c8cBE4",
+ "vault": "0x7965e4b35c74b3df14f44815abb2dec1965f7f99",
+ "token0": "0x547ceeb004beed98fad471f6ff4741ab82fe1cbd",
+ "token1": "0xecd32a8f764cc9585458474eb75e49a858f1d762",
+ "hsk": "0x547ceeb004beed98fad471f6ff4741ab82fe1cbd",
+ "usd": "0xecd32a8f764cc9585458474eb75e49a858f1d762",
+ "hskIsToken0": true,
+ "dec0": 18,
+ "dec1": 6,
+ "fee": 3000,
+ "spacing": 60,
+ "agent": "0x62831127A788D964c46302fb0b7e8ED9C81B409f",
+ "owner": "0xa815013E3e6b83c9B37AD281fa7692EA2B926057",
+ "start": {
+  "amount0": "20000000000000000000000",
+  "amount1": "1600000000"
+ },
+ "startFair": 0.08056
+}
