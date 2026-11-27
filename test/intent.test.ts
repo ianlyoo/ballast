@@ -10,7 +10,7 @@ describe('intent validation', () => {
     assert.deepEqual(validateIntent({ kind: 'settings', changes: { sizePct: 40, intervalSec: 300, risk: 'low', lossLimitPct: 1 } }).kind, 'settings');
     assert.deepEqual(validateIntent({ kind: 'stopBand', lowerPct: 8, upperPct: 25 }), { kind: 'stopBand', lowerPct: 8, upperPct: 25 });
     assert.deepEqual(validateIntent({ kind: 'assets', pair: 'weth/usdt' }), { kind: 'assets', pair: 'WETH/USDT' });
-    for (const k of ['pause', 'resume', 'status', 'explain', 'withdraw', 'unknown']) assert.deepEqual(validateIntent({ kind: k }), { kind: k });
+    for (const k of ['pause', 'resume', 'status', 'explain', 'withdraw', 'unstick', 'unknown']) assert.deepEqual(validateIntent({ kind: k }), { kind: k });
   });
   it('refuses wrong kinds, extra keys, bad enums, non-finite or fractional numbers', () => {
     refused(null); refused([]); refused({ kind: 'trade' }); refused({ kind: 'pause', amount: 1 });

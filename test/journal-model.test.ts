@@ -6,7 +6,8 @@
 //   - every transaction mined from our keys at a nonce we signed for is counted once, under its own hash, with
 //     the fee the chain charged (and nothing else is counted);
 //   - no transaction is both a replaced original and a replacement, and none replaces itself;
-//   - nothing stays pending once the chain has settled it; nothing is pending at all after settling;
+//   - nothing stays pending once the chain has settled it; nothing is pending at all after settling (what
+//     recovery cannot finish, the owner cancels through Tx.stuck / Tx.cancelStuck, the confirmed path);
 //   - one signed send per key and nonce (the gate), apart from a cancellation of our own and a send known never offered;
 //   - a send with a deadline is never first offered to a node after it;
 //   - a repricing of a deliberate refusal keeps the refusal; any other replacement has none.
@@ -206,13 +207,18 @@ async function runSeed(seed: number, steps: number) {
           await chain.accept(raw).catch(() => undefined);
         } else if (op === 5) { const t = r.pick([...chain.mempool.values()]); if (t) { chain.mempool.delete(t.hash); trace.push(`${i}: drop ${t.hash.slice(0, 8)}`); } }
         else if (op === 6) { trace.push(`${i}: restart`); tx = new Tx(c, true, new TxJournal(file), 40); }
+        else if (op === 7 && r.chance(0.3)) { trace.push(`${i}: owner cancels what is stuck`); for (const s of await tx.stuck()) await tx.cancelStuck(s); }
         else { trace.push(`${i}: reconcile`); await tx.reconcile(); }
       } catch { /* a failed operation is part of the run; the invariants judge the outcome */ }
     }
     // the chain settles: no faults; mine whatever is in flight, reconcile, repeat
     chain.faults = { read: 0, miss: 0, lostAck: 0, refuse: 0, mine: 0 };
     tx = new Tx(c, true, new TxJournal(file), 40);
-    for (let k = 0; k < 8; k++) { chain.mine(true); await tx.reconcile().catch(() => undefined); }
+    // what recovery cannot finish, the owner cancels (the confirmed path: Tx.stuck, then Tx.cancelStuck)
+    for (let k = 0; k < 8; k++) {
+      chain.mine(true); await tx.reconcile().catch(() => undefined);
+      if (k === 3) for (const s of await tx.stuck().catch(() => [])) await tx.cancelStuck(s).catch(() => undefined);
+    }
     check(chain, new TxJournal(file), trace);
     tally(new TxJournal(file), chain);
   } finally { Date.now = realNow; }

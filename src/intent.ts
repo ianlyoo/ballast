@@ -14,6 +14,7 @@ export type Intent =
   | { kind: 'settings'; changes: Partial<Pick<Settings, 'sizePct' | 'intervalSec' | 'risk' | 'lossLimitPct'>> }
   | { kind: 'stopBand'; lowerPct: number; upperPct: number } // on-chain mandate: needs the owner's signature
   | { kind: 'pause' } | { kind: 'resume' } | { kind: 'status' } | { kind: 'explain' } | { kind: 'withdraw' }
+  | { kind: 'unstick' } // cancel a send recovery cannot finish (owner-confirmed, paid by that send's key)
   | { kind: 'assets'; pair: string }
   | { kind: 'unknown' };
 
@@ -28,7 +29,7 @@ export interface Parsed { intent: Intent; by: string; note?: string }
 // ---------------------------------------------------------------- validation
 
 const SETTING_KEYS = ['sizePct', 'intervalSec', 'risk', 'lossLimitPct'] as const;
-const BARE = ['pause', 'resume', 'status', 'explain', 'withdraw', 'unknown'] as const;
+const BARE = ['pause', 'resume', 'status', 'explain', 'withdraw', 'unstick', 'unknown'] as const;
 
 /// The intent exactly as typed, or a refusal: every variant, every key, finite numbers, known enums.
 /// (Value bounds that the owner should hear about, like a 50% loss limit, are refused by chat with a reason.)
@@ -70,6 +71,7 @@ export function validateIntent(x: unknown): Intent {
 export function parseChatRules(text: string): Intent {
   const t = text.toLowerCase();
   const num = (re: RegExp) => { const m = t.match(re); return m ? Number(m[1]) : undefined; };
+  if (/\b(stuck|unsettled)\b/.test(t) || /\bcancel\b.*\b(transaction|tx|nonce)s?\b/.test(t)) return { kind: 'unstick' };
   if (/\b(pause|stop trading|halt|kill)\b/.test(t)) return { kind: 'pause' };
   if (/\b(resume|unpause|start again|restart)\b/.test(t)) return { kind: 'resume' };
   if (/\bwithdraw\b/.test(t)) return { kind: 'withdraw' };
@@ -111,6 +113,7 @@ const CHAT_SYSTEM = `Turn a user's message to their liquidity-desk agent into on
 {"kind":"settings","changes":{"sizePct"?:0-100,"intervalSec"?:seconds,"risk"?:"low"|"medium"|"high","lossLimitPct"?:number}}
 {"kind":"stopBand","lowerPct":number,"upperPct":number}  (percent below/above the current price where the vault must stop out)
 {"kind":"pause"} {"kind":"resume"} {"kind":"status"} {"kind":"explain"} {"kind":"withdraw"} {"kind":"assets","pair":"XXX/YYY"} {"kind":"unknown"}
+{"kind":"unstick"} = cancel a stuck or unsettled transaction.
 "status" = any question about positions, value, profit/PnL, fees or performance (e.g. "how am I doing against holding?"). "explain" = only "why did you ..." questions about the agent's last decision.
 "risk": low = wide range, high = tight range. "trade every 2 minutes" -> intervalSec 120. Reply with the JSON only.`;
 

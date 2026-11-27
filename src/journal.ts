@@ -22,7 +22,7 @@ export interface JournalLine {
   by?: string; replacement?: 'repriced' | 'cancelled' | 'replaced'; // replaced: what mined at its nonce instead
   replaces?: string; // a mined transaction that took another's nonce points back at it (with `replacement`)
   intent?: string; // a deployment: what it was made for (Tx.deploy recovers it only for the same)
-  cancels?: string; // signed by Tx itself at another line's nonce, so that one cannot mine (its deadline passed unsent)
+  cancels?: string; // an owner-confirmed cancellation (Tx.cancelStuck) at another line's nonce, so that one cannot mine
 }
 
 /// The refusal a reverted line was sent to hit, if it was a deliberate one (the field, or for journals written

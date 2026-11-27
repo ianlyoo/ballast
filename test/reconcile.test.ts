@@ -172,33 +172,65 @@ describe('the deadline is a property of the signer and the first offer: neither 
   });
 });
 
-describe('reconcile: a price-dependent send no node acknowledged is cancelled after its deadline, never offered again', () => {
-  const setup = (status: 'signed' | 'submitted') => {
-    const j = journalWith(5, 10n);
-    if (status === 'submitted') j.add({ chainId: 133, hash: OURS, role: 'agent', label: 'pull', nonce: 5, from: FROM, status: 'submitted' });
-    const line = j.lines()[0] as any; line.notAfter = 1_000; // (journalWith's line, given a deadline long past)
+describe('recovery spends no fee and picks no wallet on its own; a stuck send is cancelled only as the owner confirmed it', () => {
+  const NEWER = '0x00000000000000000000000000000000000000f2';
+  const setup = (o: { status?: 'signed' | 'submitted'; role?: string; signer?: string; offer?: (raw: Hex) => Promise<Hex> } = {}) => {
+    const j = new TxJournal();
+    j.add({ chainId: 133, hash: OURS, role: o.role ?? 'owner', label: 'setStopBand', nonce: 5, from: FROM, status: 'signed', raw: RAW, sentBlock: '10', notAfter: 1_000 });
+    if (o.status === 'submitted') j.add({ chainId: 133, hash: OURS, role: o.role ?? 'owner', label: 'setStopBand', nonce: 5, from: FROM, status: 'submitted' });
     const n = node({ head: 12n, receipts: {}, countAt: () => 5 });
-    const signedReqs: any[] = [];
-    const wallet = { account: { address: FROM }, chain: {}, prepareTransactionRequest: async (r: any) => r,
-      signTransaction: async (r: any) => { signedReqs.push(r); return serializeTransaction({ ...r, chainId: 133, type: 'eip1559' }, { r: `0x${'03'.repeat(32)}`, s: `0x${'04'.repeat(32)}`, yParity: 0 }); } };
-    return { j, n, signedReqs, c: { ...n.c, wallet: async () => wallet } as unknown as Clients };
+    const pub = o.offer ? { ...n.c.pub, sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: Hex }) => { n.calls.rebroadcast.push(serializedTransaction); return o.offer!(serializedTransaction); } } : n.c.pub;
+    const asked: any[] = [];
+    const wallet = { account: { address: o.signer ?? FROM }, chain: {}, prepareTransactionRequest: async (r: any) => r,
+      signTransaction: async (r: any) => { asked.push(r); return serializeTransaction({ ...r, chainId: 133, type: 'eip1559' }, { r: `0x${'03'.repeat(32)}`, s: `0x${'04'.repeat(32)}`, yParity: 0 }); } };
+    const tx = new Tx({ net: { chainId: 133 }, pub, wallet: async () => wallet } as unknown as Clients, true, j, 5);
+    return { j, n, asked, tx };
   };
-  it('never acknowledged and unknown: a zero-value send to itself at its nonce, above its fee, journaled as its cancellation', async () => {
-    const { j, n, signedReqs, c } = setup('signed');
-    await new Tx(c, true, j).reconcile();
-    assert.ok(!n.calls.rebroadcast.includes(RAW), 'the expired bytes are not offered again');
-    assert.equal(signedReqs.length, 1);
-    const [cx] = signedReqs;
-    assert.deepEqual([cx.to, cx.value, cx.nonce, cx.maxFeePerGas > 1n], [FROM, 0n, 5, true]);
-    const cancel = j.lines().find((l) => l.cancels === OURS)!;
-    assert.ok(cancel && n.calls.rebroadcast.length === 1, 'the cancellation is journaled and broadcast');
-    await new Tx(c, true, j).reconcile(); // a second pass sends no second cancellation
-    assert.equal(signedReqs.length, 1);
+  it('reconcile alone: an expired send no node ever acknowledged stays pending, is not offered, and no signer is asked (twice over)', async () => {
+    const { j, n, asked, tx } = setup();
+    await tx.reconcile(); await tx.reconcile();
+    assert.deepEqual([asked.length, n.calls.rebroadcast.length, j.pending(133).map((l) => l.hash)], [0, 0, [OURS]]);
   });
-  it('acknowledged before its deadline and dropped since: the same bytes are offered again (not a new initiation)', async () => {
-    const { j, n, signedReqs, c } = setup('submitted');
-    await new Tx(c, true, j).reconcile();
-    assert.deepEqual([n.calls.rebroadcast, signedReqs.length], [[RAW], 0]);
+  it('reconcile alone, with another key in the role after a restart: no signer is asked', async () => {
+    const { asked, tx } = setup({ role: 'agent', signer: NEWER });
+    await tx.reconcile();
+    assert.equal(asked.length, 0);
+  });
+  it('acknowledged before its deadline and dropped since: the same bytes are offered again (no new signature)', async () => {
+    const { n, asked, tx } = setup({ status: 'submitted' });
+    await tx.reconcile();
+    assert.deepEqual([n.calls.rebroadcast, asked.length], [[RAW], 0]);
+  });
+  it('stuck(): names the journal sender, the nonce, and a fee ceiling above the stuck send', async () => {
+    const { tx } = setup();
+    const [s] = await tx.stuck();
+    assert.deepEqual([s.role, s.from, s.nonce, s.maxFeePerGas, s.maxPriorityFeePerGas, s.hashes], ['owner', FROM, 5, 2n, 2n, [OURS]]);
+  });
+  it('an authorized cancellation: from the journal sender to itself, at its nonce, at exactly the confirmed fee caps, journaled as cancelling it', async () => {
+    const { j, asked, tx } = setup();
+    const [s] = await tx.stuck();
+    await tx.cancelStuck(s).catch(() => undefined); // (its receipt never comes on this node)
+    assert.equal(asked.length, 1);
+    assert.deepEqual([asked[0].to, asked[0].value, asked[0].nonce, asked[0].gas, asked[0].maxFeePerGas, asked[0].maxPriorityFeePerGas], [FROM, 0n, 5, 21_000n, 2n, 2n]);
+    assert.ok(j.lines().some((l) => l.cancels === OURS && l.from === FROM));
+  });
+  it('the role\'s wallet is not the journal sender: refused before any signature', async () => {
+    const { asked, tx } = setup({ signer: NEWER });
+    const [s] = await tx.stuck();
+    await assert.rejects(tx.cancelStuck(s), (e: any) => e.code === 'tx:wrong_wallet');
+    assert.equal(asked.length, 0);
+  });
+  it('a cancellation that names anything else than what is stuck is refused before any signature', async () => {
+    const { asked, tx } = setup();
+    const [s] = await tx.stuck();
+    await assert.rejects(tx.cancelStuck({ ...s, nonce: 6 }), (e: any) => e.code === 'tx:not_stuck');
+    assert.equal(asked.length, 0);
+  });
+  it('a cancellation the node rejects (no funds for its fee): the error reaches the caller, and both stay on record for a later receipt', async () => {
+    const { j, tx } = setup({ offer: async () => { throw new Error('insufficient funds for gas * price + value'); } });
+    const [s] = await tx.stuck();
+    await assert.rejects(tx.cancelStuck(s), /insufficient funds/);
+    assert.equal(j.pending(133).length, 2);
   });
 });
 

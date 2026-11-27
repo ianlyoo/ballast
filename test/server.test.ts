@@ -43,7 +43,10 @@ function harness(settingsFile = join(mkdtempSync(join(tmpdir(), 'ballast-set-'))
   const v = { paused: false, stopped: false, stopCount: 0, tokenId: 0n, bal: { [W.hsk]: 0n, [W.usd]: 0n } as Record<string, bigint>, position: null as null | { amount0: bigint; amount1: bigint; fees0: bigint; fees1: bigint } };
   const c = { net: { chainId: 133 }, pub: { readContract: async ({ functionName, address }: { functionName: string; address: string }) =>
     (functionName === 'getMandate' ? mandate : functionName === 'balanceOf' ? v.bal[address] : functionName in v ? (v as any)[functionName] : 0n) } } as unknown as Clients;
-  const tx = { send: async (role: string, label: string, call: { functionName: string; args?: readonly unknown[]; notAfter?: number }) => {
+  // what the sender's recovery reports as stuck, and the cancellations confirmed to it
+  const stuck: any[] = [], cancels: any[] = [];
+  const tx = { stuck: async () => stuck.map((x) => ({ ...x })), cancelStuck: async (x: any) => { cancels.push(x); return { label: 'cancel', hash: '0x01', link: 'stub', gasUsed: 0n, gasWei: 0n, role: x.role }; },
+    send: async (role: string, label: string, call: { functionName: string; args?: readonly unknown[]; notAfter?: number }) => {
     sends.push({ role, fn: call.functionName, args: call.args ?? [], ...(call.notAfter !== undefined ? { notAfter: call.notAfter } : {}) });
     return { label, hash: `0x${String(sends.length).padStart(64, '0')}`, link: 'stub', gasUsed: 0n, gasWei: 0n, role };
   } } as unknown as Tx;
@@ -54,7 +57,7 @@ function harness(settingsFile = join(mkdtempSync(join(tmpdir(), 'ballast-set-'))
   const parser = new SpyParser();
   let quote: FairQuote = replayQuote(0.08);
   const chat = new Chat(c, tx, desk, W, parser, async () => quote, () => now);
-  return { sends, desk, parser, chat, settingsFile, v, setQuote: (q: FairQuote) => { quote = q; }, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
+  return { sends, stuck, cancels, desk, parser, chat, settingsFile, v, setQuote: (q: FairQuote) => { quote = q; }, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
 }
 
 type Res = { status: number; body: any; headers: Record<string, string | string[] | undefined> };
@@ -281,6 +284,24 @@ describe('desk server: owner-signing boundary', () => {
     h.setMandate({ stopLower: -30000 });
     assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'action_changed');
     assert.equal(h.sends.length, 0);
+  });
+
+  it('a stuck send is cancelled only after the owner confirms its sender, nonce and fee ceiling; a change in between refuses it', async () => {
+    const a = await login();
+    const one = { role: 'agent', from: '0x00000000000000000000000000000000000000f1', nonce: 5, label: 'pull liquidity (agent loss limit)', hashes: ['0x11'], maxFeePerGas: 4_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n };
+    assert.match((await post('/api/chat', trusted(a), { text: 'cancel the stuck transaction' })).body.reply, /Nothing is stuck/);
+    h.stuck.push(one);
+    const { pending, reply } = (await post('/api/chat', trusted(a), { text: 'cancel the stuck transaction' })).body;
+    assert.deepEqual(pending.calls.map((c: any) => [c.fn, ...c.args.map(String)]), [['cancelStuck', 'agent', one.from, '5', '4000000000', '2000000000']]);
+    assert.match(reply, /nonce 5.*21,000 gas × 4 gwei = 0\.000084 HSK, paid by that key/);
+    assert.deepEqual(h.cancels, [], 'nothing before the confirmation');
+    h.stuck[0] = { ...one, maxFeePerGas: 8_000_000_000n }; // another stuck send at that nonce, higher priced, since the preview
+    assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'action_changed');
+    h.stuck[0] = one;
+    const again = (await post('/api/chat', trusted(a), { text: 'cancel the stuck transaction' })).body.pending;
+    assert.equal((await post('/api/confirm', trusted(a), { id: again.id, digest: again.digest })).status, 200);
+    assert.deepEqual(h.cancels, [{ role: 'agent', from: one.from, nonce: 5, maxFeePerGas: 4_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n }]);
+    assert.deepEqual(h.sends, []);
   });
 
   it('settings confirmed in chat survive a restart (the 1% loss limit stays 1%)', async () => {

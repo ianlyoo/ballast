@@ -13,6 +13,8 @@ import type { Mandate } from './policy.js';
 import { alignTick, sqrtPriceFromPrice, tickAtPrice } from './ticks.js';
 import type { Clients, Role } from './wallet.js';
 
+/// A send recovery cannot finish by itself (Tx.stuck), as the owner is asked to cancel it.
+export interface Stuck { role: Role; from: Address; nonce: number; label: string; hashes: string[]; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }
 export interface TxRecord { label: string; hash: Hex; link: string; gasUsed: bigint; gasWei: bigint; role: Role; error?: string }
 
 type Call = { address: Address; abi: Abi | readonly unknown[]; functionName: string; args?: readonly unknown[]; value?: bigint;
@@ -175,20 +177,48 @@ export class Tx {
     return (blk.transactions.find((x: any) => x.from.toLowerCase() === from.toLowerCase() && x.nonce === nonce) as unknown as Mined) ?? null;
   }
 
-  /// A zero-value send to itself at `l`'s nonce, above its fee, so `l` can never mine. Journaled like any send
-  /// (`cancels` names `l`); when it mines, `l` settles as replaced by it (cancelled) through settleAt.
-  private async cancel(l: JournalLine): Promise<void> {
-    const w = await this.c.wallet(l.role as Role);
-    const ours = parseTransaction(l.raw as Hex);
-    const fee = (x?: bigint) => (x ?? 0n) * 2n;
-    const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, to: l.from as Address, value: 0n, nonce: l.nonce!, gas: 21_000n,
-      ...(ours.maxFeePerGas !== undefined ? { maxFeePerGas: fee(ours.maxFeePerGas), maxPriorityFeePerGas: fee(ours.maxPriorityFeePerGas) } : { gasPrice: fee(ours.gasPrice) }) } as any);
+  /// Sends recovery cannot finish by itself: unsettled, their nonce unused, and no node has them (a send whose
+  /// deadline passed before any node acknowledged it is never offered again). One entry per sender and nonce,
+  /// with the journal's role and sender, and a fee ceiling twice the highest of them (enough to replace any).
+  async stuck(): Promise<Stuck[]> {
+    const by = new Map<string, Stuck>();
+    for (const l of await this.reconcile()) {
+      if (!l.raw || !l.from) continue;
+      if ((await this.c.pub.getTransactionCount({ address: l.from as Address, blockTag: 'latest' })) > l.nonce!) continue;
+      if (await this.known(l.hash as Hex)) continue;
+      const t = parseTransaction(l.raw as Hex), k = `${l.from.toLowerCase()}:${l.nonce}`, s = by.get(k);
+      const fee = 2n * (t.maxFeePerGas ?? t.gasPrice ?? 0n), tip = 2n * (t.maxPriorityFeePerGas ?? t.gasPrice ?? 0n);
+      by.set(k, { role: l.role as Role, from: l.from as Address, nonce: l.nonce!, label: s?.label ?? l.label, hashes: [...(s?.hashes ?? []), l.hash],
+        maxFeePerGas: s && s.maxFeePerGas > fee ? s.maxFeePerGas : fee, maxPriorityFeePerGas: s && s.maxPriorityFeePerGas > tip ? s.maxPriorityFeePerGas : tip });
+    }
+    return [...by.values()];
+  }
+
+  /// Cancels a stuck send as the owner confirmed it: a zero-value send from the journal's sender to itself at
+  /// that nonce, at exactly the given fee caps (at most 21,000 gas). Refused before any signature if it is not
+  /// stuck as named, or if the role's wallet is not that sender (a key rotated since cannot cancel its nonce).
+  /// A node's rejection (e.g. no funds for the fee) reaches the caller; the line stays for a later receipt.
+  async cancelStuck(s: Omit<Stuck, 'label' | 'hashes'>): Promise<TxRecord> {
+    const now = (await this.stuck()).find((x) => x.role === s.role && x.from.toLowerCase() === s.from.toLowerCase() && x.nonce === s.nonce);
+    if (!now) throw new CodedError('tx:not_stuck');
+    const w = await this.c.wallet(s.role);
+    if (w.account.address.toLowerCase() !== s.from.toLowerCase()) throw new CodedError('tx:wrong_wallet');
+    const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, to: s.from, value: 0n, nonce: s.nonce, gas: 21_000n,
+      maxFeePerGas: s.maxFeePerGas, maxPriorityFeePerGas: s.maxPriorityFeePerGas } as any);
     const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
     const raw = await this.sign(w, req);
-    const base = { chainId: this.c.net.chainId, hash: keccak256(raw), role: l.role, label: `cancel: ${l.label} (its price expired before any node had it)`, nonce: l.nonce, from: l.from, cancels: l.hash };
+    const label = `cancel: ${now.label} (owner-confirmed, nonce ${s.nonce})`;
+    const base = { chainId: this.c.net.chainId, hash: keccak256(raw), role: s.role, label, nonce: s.nonce, from: s.from, cancels: now.hashes.at(-1) };
     this.journal.add({ ...base, status: 'signed', raw, sentBlock });
     await this.offer(raw, undefined, true);
     this.journal.add({ ...base, status: 'submitted' });
+    return this.wait(s.role, label, base.hash);
+  }
+  private known(hash: Hex): Promise<boolean> {
+    return this.c.pub.getTransaction({ hash }).then(() => true, (e) => {
+      if (e instanceof TransactionNotFoundError) return false;
+      throw e;
+    });
   }
 
   /// Settle every journaled transaction not yet settled on this chain: by its own receipt, or by whatever mined
@@ -210,18 +240,11 @@ export class Tx {
         open.push(l); // its nonce is used but the transaction that used it is not found yet: hold
         continue;
       }
-      const known = await this.c.pub.getTransaction({ hash: l.hash as Hex }).then(() => true, (e) => {
-        if (e instanceof TransactionNotFoundError) return false;
-        throw e;
-      });
       // unknown here and its nonce unused: offer the same signed bytes again (an error, e.g. "already known" or
-      // a nonce that just got used, settles nothing either way; the next pass looks again). A price-dependent
-      // send no node ever acknowledged is not offered after its deadline: it is cancelled at its nonce instead.
-      if (!known && l.raw) {
-        const sent = this.offer(l.raw as Hex, l.notAfter, l.status === 'signed');
-        if (sent) await sent.catch(() => undefined);
-        else if (!this.journal.lines().some((x) => x.cancels?.toLowerCase() === l.hash.toLowerCase())) await this.cancel(l).catch(() => undefined);
-      }
+      // a nonce that just got used, settles nothing either way; the next pass looks again). A send no node ever
+      // acknowledged is not offered after its deadline (`offer`): it stays open, and only the owner can cancel
+      // it (`stuck`, `cancelStuck`). Recovery signs nothing and pays nothing on its own.
+      if (l.raw && !(await this.known(l.hash as Hex))) await this.offer(l.raw as Hex, l.notAfter, l.status === 'signed')?.catch(() => undefined);
       open.push(l);
     }
     return open;

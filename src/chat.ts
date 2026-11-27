@@ -7,7 +7,7 @@
 // and stored with the preview; the confirmation sends exactly those calls, and is refused if anything that
 // read saw is different when it is read again.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { Address } from 'viem';
+import { formatEther, formatGwei, type Address } from 'viem';
 import { erc20Abi, vaultArtifact } from './abi.js';
 import type { Desk } from './desk.js';
 import { CodedError } from './errors.js';
@@ -16,7 +16,7 @@ import type { Intent, IntentParser } from './intent.js';
 import { isFresh, MAX_QUOTE_AGE_S, utc, type FairQuote } from './market.js';
 import type { Mandate } from './policy.js';
 import { inRange, tickForUsdPrice } from './policy.js';
-import type { Tx, TxRecord, World } from './setup.js';
+import type { Stuck, Tx, TxRecord, World } from './setup.js';
 import type { Clients } from './wallet.js';
 
 export interface PendingView { id: string; digest: string; summary: string; expiresAt: number; calls: OwnerCall[] }
@@ -67,6 +67,7 @@ export class Chat {
       this.read<bigint>('balanceOf', [this.w.vault], this.w.hsk, erc20Abi), this.read<bigint>('balanceOf', [this.w.vault], this.w.usd, erc20Abi)]);
     return { paused, tokenId, bh, bu };
   });
+  private stuck = this.inputs(() => this.tx.stuck());
   private band = this.inputs(async () => { const m = await this.mandate(); return { stopLower: m.stopLower, stopUpper: m.stopUpper }; });
 
   async handle(session: string, text: string): Promise<ChatReply> {
@@ -145,6 +146,14 @@ export class Chat {
         const amounts = legs.map(([, b, dec, sym]) => `${(Number(b) / 10 ** dec).toFixed(dec === 6 ? 2 : 4)} ${sym}`);
         return this.ask(session, intent, `Withdraw ${amounts.join(' and ')} to ${this.w.owner} (exactly what the vault holds now; refused if that changes before you confirm).`, calls, { inputs });
       }
+      case 'unstick': {
+        // what recovery cannot finish: only the owner may pay to cancel it, from the key that sent it
+        const { v, inputs } = await this.stuck();
+        if (!v.length) return { intent, reply: 'Nothing is stuck: every transaction on record is settled, or still with a node.' };
+        const calls: OwnerCall[] = v.map((x) => ({ label: `cancel ${x.role} nonce ${x.nonce}`, fn: 'cancelStuck', args: [x.role, x.from, x.nonce, x.maxFeePerGas, x.maxPriorityFeePerGas] }));
+        const each = v.map((x) => `"${x.label}" from the ${x.role} key ${x.from} at nonce ${x.nonce}: a zero-value send to itself, at most 21,000 gas × ${formatGwei(x.maxFeePerGas)} gwei = ${formatEther(21_000n * x.maxFeePerGas)} HSK, paid by that key`);
+        return this.ask(session, intent, `Cancel ${v.length === 1 ? 'a transaction' : `${v.length} transactions`} no node has and that will not be offered again: ${each.join('; ')}. Refused if the key in use for that role is not that sender.`, calls, { inputs });
+      }
       case 'assets': return { intent, reply: `This vault is bound on chain to one pool (mock WHSK/USDT 0.3%, ${this.w.pool}). Another pair means another vault: \`npm run deploy\` with that pool. ${intent.pair} is not switched.` };
       case 'explain': {
         const last = [...this.desk.ledger.all()].reverse().find((e) => ['rebalance', 'hold', 'exit', 'stopOut'].includes(e.kind));
@@ -171,7 +180,7 @@ export class Chat {
           `Settings: size ${s.sizePct}%, every ${s.intervalSec}s, risk ${s.risk}, loss limit ${s.lossLimitPct}%.${snap.state.stopped ? ' Vault is STOPPED.' : snap.state.paused ? ' Vault is PAUSED.' : ''}`,
         ].join(' ') };
       }
-      default: return { intent, reply: 'I can change size, frequency, risk and loss limit, set the stop band, pause/resume, withdraw, or show status.' };
+      default: return { intent, reply: 'I can change size, frequency, risk and loss limit, set the stop band, pause/resume, withdraw, cancel a stuck transaction, or show status.' };
     }
   }
 
@@ -207,7 +216,12 @@ export class Chat {
     if (p.expiresAt <= this.now()) throw new CodedError('expired');
     if (p.inputs && (await p.inputs.read()) !== p.inputs.seen) throw new CodedError('action_changed'); // preview again
     const txs: TxRecord[] = [];
-    for (const call of p.calls) txs.push(await this.ownerSend(call.label, call.fn, call.args, p.until)); // exactly as previewed
+    for (const call of p.calls) { // exactly as previewed
+      if (call.fn === 'cancelStuck') {
+        const [role, from, nonce, maxFeePerGas, maxPriorityFeePerGas] = call.args as [Stuck['role'], Address, number, bigint, bigint];
+        txs.push(await this.tx.cancelStuck({ role, from, nonce, maxFeePerGas, maxPriorityFeePerGas }));
+      } else txs.push(await this.ownerSend(call.label, call.fn, call.args, p.until));
+    }
     this.desk.ledger.add({ kind: 'owner', reason: p.summary, txs: txs.map((t) => ({ label: t.label, hash: t.hash, link: t.link })) });
     return txs;
   }
