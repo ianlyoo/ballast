@@ -189,12 +189,13 @@ describe('the deadline is a property of the signer and the first offer: neither 
 
 describe('recovery spends no fee and picks no wallet on its own; a stuck send is cancelled only as the owner confirmed it', () => {
   const NEWER = '0x00000000000000000000000000000000000000f2';
-  const setup = (o: { status?: 'signed' | 'submitted'; role?: string; signer?: string; offer?: (raw: Hex) => Promise<Hex> } = {}) => {
+  const setup = (o: { status?: 'signed' | 'submitted'; role?: string; signer?: string; offer?: (raw: Hex) => Promise<Hex>; knows?: (hash: Hex) => boolean } = {}) => {
     const j = new TxJournal();
     j.add({ chainId: 133, hash: OURS, role: o.role ?? 'owner', label: 'setStopBand', nonce: 5, from: FROM, status: 'signed', raw: RAW, sentBlock: '10', notAfter: 1_000 });
     if (o.status === 'submitted') j.add({ chainId: 133, hash: OURS, role: o.role ?? 'owner', label: 'setStopBand', nonce: 5, from: FROM, status: 'submitted' });
     const n = node({ head: 12n, receipts: {}, countAt: () => 5 });
-    const pub = o.offer ? { ...n.c.pub, sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: Hex }) => { n.calls.rebroadcast.push(serializedTransaction); return o.offer!(serializedTransaction); } } : n.c.pub;
+    let pub: any = o.offer ? { ...n.c.pub, sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: Hex }) => { n.calls.rebroadcast.push(serializedTransaction); return o.offer!(serializedTransaction); } } : n.c.pub;
+    if (o.knows) pub = { ...pub, getTransaction: async ({ hash }: { hash: Hex }) => { if (!o.knows!(hash)) throw new TransactionNotFoundError({ hash }); return {}; } };
     const asked: any[] = [];
     const account = { address: o.signer ?? FROM, signTransaction: async (r: any) => { asked.push(r); return serializeTransaction({ ...r, chainId: 133, type: 'eip1559' }, { r: `0x${'03'.repeat(32)}`, s: `0x${'04'.repeat(32)}`, yParity: 0 }); } };
     const wallet = { account, chain: {}, prepareTransactionRequest: async (r: any) => r, signTransaction: (r: any) => account.signTransaction(r) }; // (as a viem wallet: through its key)
@@ -256,6 +257,14 @@ describe('recovery spends no fee and picks no wallet on its own; a stuck send is
     assert.deepEqual(j.pending(133).map((l) => l.hash), [OURS]);
     const [again] = await tx.stuck();
     assert.deepEqual([again.hashes, again.maxFeePerGas, again.maxPriorityFeePerGas], [[OURS], s.maxFeePerGas, s.maxPriorityFeePerGas], 'the same ceiling, from the stuck send alone');
+  });
+  it('once the node holds our cancellation, its nonce is not stuck (whatever the node says of the send it cancels)', async () => {
+    let cancel: Hex | undefined;
+    const { j, tx } = setup({ offer: async (raw) => { cancel = keccak256(raw); return cancel; }, knows: (h) => h === cancel });
+    const [s] = await tx.stuck();
+    await tx.cancelStuck(s).catch(() => undefined); // accepted; its receipt has not come yet
+    assert.deepEqual(j.pending(133).map((l) => l.hash), [OURS, cancel]);
+    assert.deepEqual(await tx.stuck(), []);
   });
   it('a cancellation whose answer was lost (no answer, not a refusal) stays open: its same bytes are offered again, as the owner confirmed them', async () => {
     let lost = true;

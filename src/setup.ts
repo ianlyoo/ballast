@@ -180,21 +180,23 @@ export class Tx {
     return (blk.transactions.find((x: any) => x.from.toLowerCase() === from.toLowerCase() && x.nonce === nonce) as unknown as Mined) ?? null;
   }
 
-  /// Sends recovery cannot finish by itself: unsettled, their nonce unused, and no node has them (a send whose
+  /// Sends recovery cannot finish by itself: unsettled, their nonce unused, and no node holds any send at that nonce (a send whose
   /// deadline passed before any node acknowledged it is never offered again). One entry per sender and nonce,
   /// with the journal's role and sender, and a fee ceiling twice the highest of them (enough to replace any).
   async stuck(): Promise<Stuck[]> {
-    const by = new Map<string, Stuck>();
+    // a nonce is stuck as a whole: if the node holds any of its sends (the original, a re-offer, our cancellation),
+    // the nonce is in the mempool and not stuck
+    const by = new Map<string, { s: Stuck; held: boolean }>();
     for (const l of await this.reconcile()) {
       if (!l.raw || !l.from) continue;
       if ((await this.c.pub.getTransactionCount({ address: l.from as Address, blockTag: 'latest' })) > l.nonce!) continue;
-      if (await this.known(l.hash as Hex)) continue;
-      const t = parseTransaction(l.raw as Hex), k = `${l.from.toLowerCase()}:${l.nonce}`, s = by.get(k);
+      const t = parseTransaction(l.raw as Hex), k = `${l.from.toLowerCase()}:${l.nonce}`, g = by.get(k), s = g?.s;
       const fee = 2n * (t.maxFeePerGas ?? t.gasPrice ?? 0n), tip = 2n * (t.maxPriorityFeePerGas ?? t.gasPrice ?? 0n);
-      by.set(k, { role: l.role as Role, from: l.from as Address, nonce: l.nonce!, label: s?.label ?? l.label, hashes: [...(s?.hashes ?? []), l.hash],
-        maxFeePerGas: s && s.maxFeePerGas > fee ? s.maxFeePerGas : fee, maxPriorityFeePerGas: s && s.maxPriorityFeePerGas > tip ? s.maxPriorityFeePerGas : tip });
+      by.set(k, { held: !!g?.held || (await this.known(l.hash as Hex)), s: { role: l.role as Role, from: l.from as Address, nonce: l.nonce!,
+        label: s?.label ?? l.label, hashes: [...(s?.hashes ?? []), l.hash],
+        maxFeePerGas: s && s.maxFeePerGas > fee ? s.maxFeePerGas : fee, maxPriorityFeePerGas: s && s.maxPriorityFeePerGas > tip ? s.maxPriorityFeePerGas : tip } });
     }
-    return [...by.values()];
+    return [...by.values()].filter((g) => !g.held).map((g) => g.s);
   }
 
   /// Cancels a stuck send as the owner confirmed it: a zero-value send from the journal's sender to itself at
