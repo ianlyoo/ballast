@@ -17,13 +17,14 @@ const RAW = serializeTransaction({ chainId: 133, type: 'eip1559', nonce: 5, to: 
 /// A node whose answers the test scripts: receipts by hash, the account's mined nonce count by block, the
 /// transactions in each block, and what it says about a hash it may not know.
 function node(s: { head: bigint; receipts: Record<string, { gas: bigint; block: bigint } | undefined>; countAt: (b: bigint) => number;
-  blocks?: Record<string, { hash: Hex; nonce: number }[]>; knows?: boolean }) {
+  blocks?: Record<string, { hash: Hex; nonce: number }[]>; knows?: boolean; missReceipts?: number }) {
   const calls = { blocks: 0, counts: 0, rebroadcast: [] as Hex[] };
+  let misses = s.missReceipts ?? 0; // the first receipt reads miss (a node a block behind)
   const pub = {
     getBlockNumber: async () => s.head,
     getTransactionReceipt: async ({ hash }: { hash: Hex }) => {
       const r = s.receipts[hash];
-      if (!r) throw new TransactionReceiptNotFoundError({ hash });
+      if (!r || misses-- > 0) throw new TransactionReceiptNotFoundError({ hash });
       return { transactionHash: hash, status: 'success', gasUsed: r.gas, effectiveGasPrice: 1n, blockNumber: r.block };
     },
     getTransactionCount: async ({ blockNumber }: { blockNumber?: bigint }) => { calls.counts++; return s.countAt(blockNumber ?? s.head); },
@@ -83,6 +84,18 @@ describe('reconcile: a replacement is settled by one durable write', () => {
     assert.deepEqual([ours.status, ours.by, ours.replacement], ['replaced', THEIRS, 'cancelled']);
     assert.deepEqual([theirs.status, theirs.replaces], ['success', OURS]);
     assert.equal(j.gasWei(133, ['agent']), 30n);
+  });
+});
+
+describe('reconcile: our own transaction found at its nonce is our receipt, not a replacement', () => {
+  it('the receipt read misses, the nonce search then finds ours: settled as ours, counted once with its fee', async () => {
+    const j = journalWith(5, 10n);
+    const n = node({ head: 11n, receipts: { [OURS]: { gas: 20n, block: 11n } }, countAt: (b) => (b >= 11n ? 6 : 5), blocks: { 11: [{ hash: OURS, nonce: 5 }] }, missReceipts: 1 });
+    await new Tx(n.c, true, j).reconcile();
+    const l = j.latest().find((x) => x.hash === OURS)!;
+    assert.deepEqual([l.status, l.replaces, l.by], ['success', undefined, undefined]);
+    assert.deepEqual(j.receipts().map((x) => x.hash), [OURS]);
+    assert.equal(j.gasWei(133, ['agent']), 20n);
   });
 });
 

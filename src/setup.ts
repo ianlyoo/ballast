@@ -106,27 +106,26 @@ export class Tx {
       ...(rc.contractAddress ? { contract: rc.contractAddress } : {}), ...extra });
   }
 
-  /// Our transaction lost its nonce to `mined`: one journal line, the mined one's receipt and gas pointing back at
-  /// ours (`replaces`, `replacement`). That single append settles both; the journal shows ours as replaced by it.
-  private settleReplaced(ours: JournalLine, mined: Mined, rc: TransactionReceipt): ReturnType<typeof replacementKind> {
+  /// Settle ours by the receipt of whatever mined at its nonce. If that is ours (however it was found), it is an
+  /// ordinary receipt. Otherwise ours lost its nonce to `mined`: one journal line, the mined one's receipt and gas
+  /// pointing back at ours (`replaces`, `replacement`), which settles both; the journal shows ours as replaced by it.
+  private async settleAt(ours: JournalLine, rc: TransactionReceipt, mined?: Mined): Promise<'own' | ReturnType<typeof replacementKind>> {
+    if (rc.transactionHash.toLowerCase() === ours.hash.toLowerCase()) { this.settle(ours, rc); return 'own'; }
+    const m = mined ?? ((await this.c.pub.getTransaction({ hash: rc.transactionHash })) as unknown as Mined);
     const sent = ours.raw ? parseTransaction(ours.raw as Hex) : {};
-    const kind = replacementKind(sent as any, mined);
-    this.settle({ hash: mined.hash, role: ours.role, label: `${ours.label} (${kind} at nonce ${mined.nonce})` }, rc,
-      { nonce: mined.nonce, from: mined.from, replaces: ours.hash, replacement: kind });
+    const kind = replacementKind(sent as any, m);
+    this.settle({ hash: m.hash, role: ours.role, label: `${ours.label} (${kind} at nonce ${m.nonce})` }, rc,
+      { nonce: m.nonce, from: m.from, replaces: ours.hash, replacement: kind });
     return kind;
   }
 
   private async wait(role: Role, label: string, hash: Hex, expectError?: string): Promise<TxRecord> {
     let replaced: { transaction: Mined } | undefined;
     const rc = await this.c.pub.waitForTransactionReceipt({ hash, timeout: this.receiptTimeoutMs, onReplaced: (r) => { replaced = r as any; } });
-    let mined = hash;
-    if (replaced || rc.transactionHash.toLowerCase() !== hash.toLowerCase()) {
-      const ours = this.journal.latest().find((l) => l.hash.toLowerCase() === hash.toLowerCase())!;
-      const tx = replaced?.transaction ?? (await this.c.pub.getTransaction({ hash: rc.transactionHash })) as unknown as Mined;
-      const kind = this.settleReplaced(ours, tx, rc);
-      if (kind !== 'repriced') throw new CodedError(`tx:${kind}`);
-      mined = rc.transactionHash;
-    } else this.settle({ hash, role, label }, rc); // journaled whatever the outcome, so its gas is never lost
+    const ours = this.journal.latest().find((l) => l.hash.toLowerCase() === hash.toLowerCase()) ?? { chainId: this.c.net.chainId, hash, role, label, status: 'submitted', t: '' };
+    const kind = await this.settleAt(ours, rc, replaced?.transaction); // journaled whatever the outcome, so its gas is never lost
+    if (kind !== 'own' && kind !== 'repriced') throw new CodedError(`tx:${kind}`);
+    const mined = rc.transactionHash;
     if ((rc.status === 'success') !== !expectError) throw new CodedError(expectError ? 'refusal_expected_but_mined' : 'reverted_on_chain');
     const rec = { label, hash: mined, link: txLink(this.c.net, mined), gasUsed: rc.gasUsed, gasWei: rc.gasUsed * rc.effectiveGasPrice, role, ...(expectError ? { error: expectError } : {}) };
     this.log.push(rec);
@@ -159,11 +158,11 @@ export class Tx {
         if (e instanceof TransactionReceiptNotFoundError) return null;
         throw e;
       });
-      if (rc) { this.settle(l, rc); continue; }
+      if (rc) { await this.settleAt(l, rc); continue; }
       const used = await this.c.pub.getTransactionCount({ address: l.from as Address, blockTag: 'latest' });
       if (used > l.nonce!) {
         const mined = await this.minedAt(l.from as Address, l.nonce!, BigInt(l.sentBlock ?? 0));
-        if (mined) { this.settleReplaced(l, mined, await this.c.pub.getTransactionReceipt({ hash: mined.hash })); continue; }
+        if (mined) { await this.settleAt(l, await this.c.pub.getTransactionReceipt({ hash: mined.hash }), mined); continue; }
         open.push(l); // its nonce is used but the transaction that used it is not found yet: hold
         continue;
       }
