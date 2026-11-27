@@ -7,7 +7,7 @@ import { CodedError } from './errors.js';
 export interface FairQuote {
   price: number; // USDT per HSK: the order book's mid
   source: string;
-  at: number; // unix seconds when the exchange's book showed this price (its own clock)
+  at: number; // unix seconds when the exchange's book last changed to this price (its own clock), not when we asked
   bid?: number; ask?: number;
 }
 
@@ -17,8 +17,6 @@ export interface FairFeed {
 
 /// The oldest quote a decision, a mark or a stop-band preview may use.
 export const MAX_QUOTE_AGE_S = 30;
-/// A book that has not changed for this long is treated as halted.
-const MAX_BOOK_IDLE_S = 300;
 /// A spread wider than this is no price to quote around.
 const MAX_SPREAD = 0.02;
 
@@ -34,11 +32,10 @@ export function quoteFromBook(j: unknown, now: number): FairQuote {
   const b = j as { current?: unknown; update?: unknown; bids?: unknown; asks?: unknown };
   const num = (x: unknown) => (typeof x === 'number' || typeof x === 'string' ? Number(x) : NaN);
   const bid = num((b?.bids as unknown[][] | undefined)?.[0]?.[0]), ask = num((b?.asks as unknown[][] | undefined)?.[0]?.[0]);
-  const current = num(b?.current) / 1000, update = num(b?.update) / 1000;
-  if (![bid, ask, current, update].every(Number.isFinite) || bid <= 0 || ask <= bid) throw new CodedError('feed:malformed');
+  const update = num(b?.update) / 1000; // the book's last change; the answer's own time (`current`) can be later
+  if (![bid, ask, update].every(Number.isFinite) || bid <= 0 || ask <= bid) throw new CodedError('feed:malformed');
   if (ask / bid - 1 > MAX_SPREAD) throw new CodedError('feed:spread_too_wide');
-  if (current - update > MAX_BOOK_IDLE_S) throw new CodedError('feed:book_idle');
-  const q = { price: (bid + ask) / 2, source: 'gate-book', at: current, bid, ask };
+  const q = { price: (bid + ask) / 2, source: 'gate-book', at: update, bid, ask };
   if (!isFresh(q, now)) throw new CodedError('feed:stale');
   return q;
 }

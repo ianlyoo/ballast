@@ -3,7 +3,7 @@ import { decodeFunctionResult, encodeFunctionData, keccak256, toBytes, type Addr
 import { erc20Abi, npmAbi, poolAbi, vaultArtifact } from './abi.js';
 import { type NetworkConfig } from './config.js';
 import { Ledger, type Pnl } from './ledger.js';
-import { utc, type FairFeed, type FairQuote } from './market.js';
+import { isFresh, MAX_QUOTE_AGE_S, utc, type FairFeed, type FairQuote } from './market.js';
 import { decide, type Action, type DeskState, type Mandate, type Settings } from './policy.js';
 import { priceFromSqrt } from './v3math.js';
 import type { Clients } from './wallet.js';
@@ -148,13 +148,22 @@ export class Desk {
       const action: Action = { kind: 'hold', reason: `Waiting: ${open.length} sent transaction(s) still without a receipt (${open.map((l) => l.hash.slice(0, 10)).join(', ')}); not sending another.`, facts: { pending: open.map((l) => l.hash) } };
       return { action, entry: this.ledger.add({ kind: 'hold', reason: action.reason, facts: action.facts }) };
     }
-    let q: FairQuote;
-    try { q = await this.quote(); } catch (e) {
-      const code = classify(e).code, last = this.lastQuote;
-      const action: Action = { kind: 'hold', reason: `No fresh exchange price (${code})${last ? `; the last was ${last.price} at ${utc(last)}` : ''}. Not acting on it; the vault's band stop does not depend on this price.`, facts: { error: code } };
+    // the decision runs on a quote that is still fresh after the chain reads; one that aged during them is
+    // replaced once, and a second miss is a hold
+    let q: FairQuote | undefined, snap: Snapshot | undefined;
+    for (let attempt = 0; attempt < 2 && !(q && snap && isFresh(q)); attempt++) {
+      try { q = await this.quote(); } catch (e) {
+        const code = classify(e).code, last = this.lastQuote;
+        const action: Action = { kind: 'hold', reason: `No fresh exchange price (${code})${last ? `; the last was ${last.price} at ${utc(last)}` : ''}. Not acting on it; the vault's band stop does not depend on this price.`, facts: { error: code } };
+        return { action, entry: this.ledger.add({ kind: 'hold', reason: action.reason, facts: action.facts }) };
+      }
+      snap = await this.snapshot(q.price, q.at);
+    }
+    if (!isFresh(q!)) {
+      const action: Action = { kind: 'hold', reason: `The exchange price aged past ${MAX_QUOTE_AGE_S}s while the chain was read (twice); not acting on it.`, facts: { quote: q } };
       return { action, entry: this.ledger.add({ kind: 'hold', reason: action.reason, facts: action.facts }) };
     }
-    const snap = await this.snapshot(q.price, q.at);
+    q = q!; snap = snap!;
     this.flows.record(snap.counters, snap.block!, q.price, q.at); // the owner's new flows, valued at this quote
     let action = decide(snap.state, this.settings);
     const note = { at: q.at, fair: q.price, source: q.source, bid: q.bid, ask: q.ask, action: action.kind, reason: action.reason, facts: action.facts };
