@@ -1,10 +1,10 @@
 {
-  "ranAt": "2026-11-27T08:40:35.466Z",
+  "ranAt": "2026-11-27T09:18:29.196Z",
   "browser": "chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell",
-  "desk": "127.0.0.1:59919",
-  "other": "127.0.0.1:59920",
+  "desk": "127.0.0.1:58210",
+  "other": "127.0.0.1:58211",
   "signedIn": {
-    "url": "http://127.0.0.1:59919/",
+    "url": "http://127.0.0.1:58210/",
     "sessionInTab": true,
     "session": "(withheld)",
     "cookieOnDesk": ""
@@ -30,12 +30,12 @@
   "deskRequestsFromOtherOrigin": [
     {
       "path": "/api/state",
-      "origin": "http://127.0.0.1:59920"
+      "origin": "http://127.0.0.1:58211"
     },
     {
       "path": "/api/state",
       "cookie": "port_probe=1",
-      "origin": "http://127.0.0.1:59920"
+      "origin": "http://127.0.0.1:58211"
     }
   ],
   "checks": {

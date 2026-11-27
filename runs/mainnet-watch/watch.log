@@ -49,3 +49,10 @@
 2026-11-27T08:29:50.445Z block 30710527 exch 0.07996500000000001 pool 0.07943 gap 67 bps -> OPPORTUNITY: gap 67 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.344 USDT at the exchange price, against gas 0.0033 USDT
 2026-11-27T08:34:51.929Z block 30710677 exch 0.07961499999999999 pool 0.07943 gap 23 bps -> NONE: pool is 23 bps below exchanges, inside fee 30 + buffer 20 bps
 2026-11-27T08:39:53.670Z block 30710828 exch 0.079035 pool 0.07943 gap -50 bps -> NONE: pool is 50 bps above exchanges, inside fee 30 + buffer 20 bps
+2026-11-27T08:44:55.252Z block 30710979 exch 0.07955999999999999 pool 0.07943 gap 16 bps -> NONE: pool is 16 bps below exchanges, inside fee 30 + buffer 20 bps
+2026-11-27T08:49:56.925Z block 30711130 exch 0.079705 pool 0.07943 gap 34 bps -> NONE: pool is 34 bps below exchanges, inside fee 30 + buffer 20 bps
+2026-11-27T08:54:58.491Z block 30711281 exch 0.080125 pool 0.07943 gap 87 bps -> OPPORTUNITY: gap 87 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.541 USDT at the exchange price, against gas 0.0033 USDT
+2026-11-27T09:00:00.112Z block 30711431 exch 0.07993 pool 0.07943 gap 62 bps -> OPPORTUNITY: gap 62 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.296 USDT at the exchange price, against gas 0.0033 USDT
+2026-11-27T09:05:01.864Z block 30711582 exch 0.080065 pool 0.07943 gap 79 bps -> OPPORTUNITY: gap 79 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.465 USDT at the exchange price, against gas 0.0033 USDT
+2026-11-27T09:10:03.300Z block 30711733 exch 0.080055 pool 0.07949 gap 71 bps -> OPPORTUNITY: gap 71 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.387 USDT at the exchange price, against gas 0.0033 USDT
+2026-11-27T09:15:04.913Z block 30711884 exch 0.080165 pool 0.07949 gap 85 bps -> OPPORTUNITY: gap 85 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.525 USDT at the exchange price, against gas 0.0033 USDT
