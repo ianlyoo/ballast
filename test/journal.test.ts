@@ -82,3 +82,84 @@ describe('transaction journal: timeout and restart', () => {
     assert.ok(Math.abs(snap.gasUsd - (Number(onChain) / 1e18) * FAIR) < 1e-12, 'the mark includes every agent receipt');
   });
 });
+
+/// A node that takes the transaction but whose answer never arrives.
+class LostAck extends Tx {
+  protected override async broadcast(raw: Hex): Promise<void> { await super.broadcast(raw); throw new Error('socket hang up'); }
+}
+
+describe('transaction journal: lost answers, one gate, replacements', () => {
+  const file = () => join(mkdtempSync(join(tmpdir(), 'ballast-journal2-')), 'journal.jsonl');
+  const lp = () => c.account('lp').then((a) => a.address);
+  const bump = async () => { const f = await c.pub.estimateFeesPerGas(); return { maxFeePerGas: f.maxFeePerGas! * 3n, maxPriorityFeePerGas: f.maxPriorityFeePerGas! * 3n + 1n }; };
+  const mine = () => c.pub.request({ method: 'evm_mine' as any, params: [] as any });
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const lines = (f: string, hash: string) => new TxJournal(f).lines().filter((l) => l.hash.toLowerCase() === hash.toLowerCase());
+
+  it('a transaction the node accepted while its answer was lost is on record before the broadcast, and settles after a restart', async () => {
+    await automine(true);
+    const f = file();
+    await assert.rejects(new LostAck(c, true, new TxJournal(f)).pay('taker', 'probe payment', await lp(), 1n));
+    const [signed] = new TxJournal(f).lines();
+    assert.equal(signed.status, 'signed');
+    assert.ok(signed.raw && signed.nonce !== undefined && signed.sentBlock, 'hash, nonce and the signed bytes were kept before broadcasting');
+    assert.equal(lines(f, signed.hash).length, 1, 'no "submitted" line: the answer never came');
+    const restarted = new Tx(c, true, new TxJournal(f));
+    assert.deepEqual(await restarted.reconcile(), []);
+    const s = restarted.journal.latest().find((l) => l.hash === signed.hash)!;
+    assert.equal(s.status, 'success');
+    assert.ok(BigInt(s.gasWei!) > 0n, 'its gas is counted');
+  });
+
+  it('a pending owner action blocks the next owner send, from any caller, until it settles', async () => {
+    const f = file();
+    const tx = new Tx(c, true, new TxJournal(f), 2_000);
+    const owner = (await c.account('owner')).address;
+    await automine(false);
+    await assert.rejects(tx.pay('owner', 'owner action 1', await lp(), 1n), (e) => classify(e).code === 'rpc:receipt_timeout');
+    const nonce = await c.pub.getTransactionCount({ address: owner, blockTag: 'pending' });
+    // the same journal in another caller (a chat confirmation after a restart)
+    await assert.rejects(new Tx(c, true, new TxJournal(f)).pay('owner', 'owner action 2', await lp(), 1n), (e) => classify(e).code === 'tx:unsettled');
+    assert.equal(await c.pub.getTransactionCount({ address: owner, blockTag: 'pending' }), nonce, 'nothing was signed or sent');
+    await mine(); await automine(true);
+    const r = await new Tx(c, true, new TxJournal(f)).pay('owner', 'owner action 2', await lp(), 1n);
+    assert.equal(r.label, 'owner action 2');
+  });
+
+  for (const [kind, value] of [['replaced', 2n], ['repriced', 1n]] as const) {
+    it(`while waiting, a ${kind === 'replaced' ? 'different' : 'repriced'} transaction at the same nonce is journaled under its own hash${kind === 'replaced' ? ' and the send fails' : ' and counts as the send'}`, async () => {
+      const f = file();
+      const tx = new Tx(c, true, new TxJournal(f), 60_000);
+      await automine(false);
+      const sending = tx.pay('taker', 'pay 1 wei', await lp(), 1n).then((r) => ({ r }), (e) => ({ e }));
+      await sleep(1_500);
+      const ours = new TxJournal(f).lines()[0];
+      const other = await (await c.wallet('taker')).sendTransaction({ to: await lp(), value, nonce: ours.nonce, ...(await bump()) } as any);
+      await mine(); await automine(true);
+      const out: any = await sending;
+      const j = new TxJournal(f).latest();
+      const mine_ = j.find((l) => l.hash.toLowerCase() === ours.hash.toLowerCase())!, theirs = j.find((l) => l.hash.toLowerCase() === other.toLowerCase())!;
+      assert.deepEqual([mine_.status, mine_.by?.toLowerCase(), mine_.replacement], ['replaced', other.toLowerCase(), kind]);
+      assert.deepEqual([theirs.status, theirs.replaces], ['success', ours.hash]);
+      assert.ok(BigInt(theirs.gasWei!) > 0n && mine_.gasWei === undefined, 'gas is the mined transaction\'s, counted once');
+      if (kind === 'replaced') assert.equal(classify(out.e).code, 'tx:replaced');
+      else assert.equal(out.r.hash.toLowerCase(), other.toLowerCase());
+    });
+  }
+
+  it('after a restart, a transaction whose nonce was used by another is settled as that one (found on chain), not left blank', async () => {
+    const f = file();
+    await automine(false);
+    await assert.rejects(new Tx(c, true, new TxJournal(f), 2_000).pay('taker', 'pay 1 wei', await lp(), 1n), (e) => classify(e).code === 'rpc:receipt_timeout');
+    const ours = new TxJournal(f).latest()[0];
+    const other = await (await c.wallet('taker')).sendTransaction({ to: (await c.account('taker')).address, value: 0n, nonce: ours.nonce, ...(await bump()) } as any);
+    await mine(); await mine(); await automine(true);
+    const restarted = new Tx(c, true, new TxJournal(f));
+    assert.deepEqual(await restarted.reconcile(), []);
+    const j = restarted.journal.latest();
+    const mine_ = j.find((l) => l.hash === ours.hash)!, theirs = j.find((l) => l.hash.toLowerCase() === other.toLowerCase())!;
+    assert.deepEqual([mine_.status, mine_.replacement, mine_.by?.toLowerCase()], ['replaced', 'cancelled', other.toLowerCase()]);
+    assert.equal(theirs.status, 'success');
+    assert.ok(BigInt(theirs.gasWei!) > 0n);
+  });
+});

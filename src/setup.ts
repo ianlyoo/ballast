@@ -4,7 +4,7 @@
 //    funded by the owner. Used on testnet and on a local fork.
 //  - mainnet: a BallastVault on the real HSKSwap WHSK/USDT pool (tested on a mainnet fork; the real run waits
 //    for the owner's gas card).
-import { getContractAddress, maxUint256, parseUnits, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type TransactionReceipt } from 'viem';
+import { encodeDeployData, encodeFunctionData, getContractAddress, keccak256, maxUint256, parseTransaction, parseUnits, TransactionNotFoundError, TransactionReceiptNotFoundError, type Abi, type Address, type Hex, type TransactionReceipt } from 'viem';
 import { erc20Abi, factoryAbi, npmAbi, poolAbi, routerAbi, tokenArtifact, vaultArtifact } from './abi.js';
 import { txLink, type NetworkConfig } from './config.js';
 import { classify, CodedError, type Failure } from './errors.js';
@@ -17,26 +17,54 @@ export interface TxRecord { label: string; hash: Hex; link: string; gasUsed: big
 
 type Call = { address: Address; abi: Abi | readonly unknown[]; functionName: string; args?: readonly unknown[]; value?: bigint;
   gas?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }; // a bounded send: at most gas × maxFeePerGas
+type Raw = { to?: Address; data?: Hex; value?: bigint; gas?: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint };
+type Mined = { hash: Hex; from: Address; to: Address | null; input: Hex; value: bigint; nonce: number };
 
-/// Sends as a role and journals each transaction: its hash and nonce before waiting, its receipt after.
-/// A receipt timeout leaves the transaction `submitted` in the journal; `reconcile()` settles it later.
+/// How the transaction mined at a nonce relates to the one we signed for it (viem's rule for its own wait):
+/// the same call at another fee is a repricing (same effect); a zero-value self-send is a cancellation.
+export function replacementKind(ours: { to?: Address | null; data?: Hex; value?: bigint }, mined: Mined): 'repriced' | 'cancelled' | 'replaced' {
+  const to = (x?: Address | null) => (x ?? '').toLowerCase();
+  if (to(mined.to) === to(ours.to) && (mined.input ?? '0x') === (ours.data ?? '0x') && mined.value === (ours.value ?? 0n)) return 'repriced';
+  if (to(mined.to) === mined.from.toLowerCase() && mined.value === 0n) return 'cancelled';
+  return 'replaced';
+}
+
+/// How far past the block a transaction was signed at reconcile looks for whatever used its nonce.
+const REPLACEMENT_SCAN_BLOCKS = 2_000;
+
+/// Sends as a role, through one gate and one journal. Every transaction is signed here, journaled (hash,
+/// nonce, the signed bytes) and only then broadcast, so a node that accepts it while the answer is lost
+/// still leaves a record. Nothing is signed for a key while an earlier send of that key is unsettled, for
+/// every caller alike (the desk, chat confirmations, the keeper, setup). Waiting resolves to whatever was
+/// actually mined at the nonce: a repricing of the same call counts as that call; a different transaction
+/// (replaced, cancelled) is journaled with its own hash and gas, and the send fails.
 export class Tx {
   log: TxRecord[] = [];
   constructor(private c: Clients, private quiet = false, public journal = new TxJournal(), private receiptTimeoutMs = 120_000) {}
   get gas(): bigint { return this.log.reduce((a, r) => a + r.gasUsed, 0n); }
 
-  /// Picks the nonce, sends, and journals the hash before anything can go wrong while waiting.
-  private async submit(role: Role, label: string, send: (nonce: number) => Promise<Hex>, refusal?: string): Promise<Hex> {
-    const from = (await this.c.account(role)).address;
+  /// The broadcast itself (a test can lose its answer).
+  protected async broadcast(raw: Hex): Promise<void> { await this.c.pub.sendRawTransaction({ serializedTransaction: raw }); }
+
+  private async submit(role: Role, label: string, call: Raw, refusal?: string): Promise<Hex> {
+    const w = await this.c.wallet(role);
+    const from = w.account.address;
+    if ((await this.reconcile()).some((l) => l.from?.toLowerCase() === from.toLowerCase())) throw new CodedError('tx:unsettled');
     const nonce = await this.c.pub.getTransactionCount({ address: from, blockTag: 'pending' });
-    const hash = await send(nonce);
-    this.journal.add({ chainId: this.c.net.chainId, hash, role, label, nonce, from, status: 'submitted', ...(refusal ? { refusal } : {}) });
+    const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, ...call, nonce } as any);
+    const raw = await w.signTransaction(req as any);
+    const hash = keccak256(raw);
+    const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
+    const base = { chainId: this.c.net.chainId, hash, role, label, nonce, from, ...(refusal ? { refusal } : {}) };
+    this.journal.add({ ...base, status: 'signed', raw, sentBlock });
+    await this.broadcast(raw);
+    this.journal.add({ ...base, status: 'submitted' });
     return hash;
   }
 
   async send(role: Role, label: string, req: Call): Promise<TxRecord> {
-    const w = await this.c.wallet(role);
-    const hash = await this.submit(role, label, (nonce) => w.writeContract({ ...req, args: req.args ?? [], nonce } as any));
+    const { address, abi, functionName, args, value, ...bound } = req;
+    const hash = await this.submit(role, label, { to: address, data: encodeFunctionData({ abi: abi as Abi, functionName, args: args ?? [] }), value, ...bound });
     return this.wait(role, label, hash);
   }
   /// Send a call the vault must refuse, so the refusal has its own receipt on chain (a failed transaction).
@@ -46,41 +74,68 @@ export class Tx {
     try { await this.c.pub.simulateContract({ ...req, args: req.args ?? [], account: await this.c.account(role) } as any); } catch (e) { f = classify(e); }
     if (!f) throw new CodedError('expected_refusal_but_would_succeed');
     if (f.kind !== 'refusal') throw new CodedError(f.code);
-    const w = await this.c.wallet(role);
     const full = `${label} → refused: ${f.name}`;
-    const hash = await this.submit(role, full, (nonce) => w.writeContract({ ...req, args: req.args ?? [], gas: 600_000n, nonce } as any), f.name); // fixed gas: no estimate, so it is sent
+    // fixed gas: no estimate (it would fail), so it is sent and mined as a revert
+    const hash = await this.submit(role, full, { to: req.address, data: encodeFunctionData({ abi: req.abi as Abi, functionName: req.functionName, args: req.args ?? [] }), gas: 600_000n }, f.name);
     return this.wait(role, full, hash, f.name);
   }
   async deploy(role: Role, label: string, art: { abi: Abi; bytecode: Hex }, args: unknown[]): Promise<{ address: Address; rec: TxRecord }> {
-    const w = await this.c.wallet(role);
-    const hash = await this.submit(role, label, (nonce) => w.deployContract({ abi: art.abi, bytecode: art.bytecode, args, nonce } as any));
+    const hash = await this.submit(role, label, { data: encodeDeployData({ abi: art.abi, bytecode: art.bytecode, args }) });
     const rec = await this.wait(role, label, hash);
-    const rc = await this.c.pub.getTransactionReceipt({ hash });
+    const rc = await this.c.pub.getTransactionReceipt({ hash: rec.hash });
     return { address: rc.contractAddress!, rec };
   }
   async pay(role: Role, label: string, to: Address, value: bigint): Promise<TxRecord> {
-    const w = await this.c.wallet(role);
-    return this.wait(role, label, await this.submit(role, label, (nonce) => w.sendTransaction({ to, value, nonce } as any)));
+    return this.wait(role, label, await this.submit(role, label, { to, value }));
   }
 
-  private settle(line: Pick<JournalLine, 'hash' | 'role' | 'label'>, rc: TransactionReceipt): JournalLine {
+  private settle(line: Pick<JournalLine, 'hash' | 'role' | 'label'>, rc: TransactionReceipt, extra: Partial<JournalLine> = {}): JournalLine {
     return this.journal.add({ chainId: this.c.net.chainId, hash: line.hash, role: line.role, label: line.label, status: rc.status === 'success' ? 'success' : 'reverted',
-      gasUsed: rc.gasUsed.toString(), gasWei: (rc.gasUsed * rc.effectiveGasPrice).toString(), block: rc.blockNumber.toString() });
+      gasUsed: rc.gasUsed.toString(), gasWei: (rc.gasUsed * rc.effectiveGasPrice).toString(), block: rc.blockNumber.toString(), ...extra });
+  }
+
+  /// Our transaction lost its nonce to `mined`: both are journaled (ours as replaced, pointing at the one that
+  /// mined; that one with its own receipt and gas). Returns how it relates to ours.
+  private settleReplaced(ours: JournalLine, mined: Mined, rc: TransactionReceipt): ReturnType<typeof replacementKind> {
+    const sent = ours.raw ? parseTransaction(ours.raw as Hex) : {};
+    const kind = replacementKind(sent as any, mined);
+    this.journal.add({ chainId: ours.chainId, hash: ours.hash, role: ours.role, label: ours.label, status: 'replaced', by: mined.hash, replacement: kind });
+    this.settle({ hash: mined.hash, role: ours.role, label: `${ours.label} (${kind} at nonce ${mined.nonce})` }, rc, { nonce: mined.nonce, from: mined.from, replaces: ours.hash });
+    return kind;
   }
 
   private async wait(role: Role, label: string, hash: Hex, expectError?: string): Promise<TxRecord> {
-    const rc = await this.c.pub.waitForTransactionReceipt({ hash, timeout: this.receiptTimeoutMs });
-    this.settle({ hash, role, label }, rc); // journaled whatever the outcome, so its gas is never lost
+    let replaced: { transaction: Mined } | undefined;
+    const rc = await this.c.pub.waitForTransactionReceipt({ hash, timeout: this.receiptTimeoutMs, onReplaced: (r) => { replaced = r as any; } });
+    let mined = hash;
+    if (replaced || rc.transactionHash.toLowerCase() !== hash.toLowerCase()) {
+      const ours = this.journal.latest().find((l) => l.hash.toLowerCase() === hash.toLowerCase())!;
+      const tx = replaced?.transaction ?? (await this.c.pub.getTransaction({ hash: rc.transactionHash })) as unknown as Mined;
+      const kind = this.settleReplaced(ours, tx, rc);
+      if (kind !== 'repriced') throw new CodedError(`tx:${kind}`);
+      mined = rc.transactionHash;
+    } else this.settle({ hash, role, label }, rc); // journaled whatever the outcome, so its gas is never lost
     if ((rc.status === 'success') !== !expectError) throw new CodedError(expectError ? 'refusal_expected_but_mined' : 'reverted_on_chain');
-    const rec = { label, hash, link: txLink(this.c.net, hash), gasUsed: rc.gasUsed, gasWei: rc.gasUsed * rc.effectiveGasPrice, role, ...(expectError ? { error: expectError } : {}) };
+    const rec = { label, hash: mined, link: txLink(this.c.net, mined), gasUsed: rc.gasUsed, gasWei: rc.gasUsed * rc.effectiveGasPrice, role, ...(expectError ? { error: expectError } : {}) };
     this.log.push(rec);
     if (!this.quiet) console.log(`  ${label.padEnd(44)} ${rec.link}`);
     return rec;
   }
 
-  /// Settle every journaled transaction still marked submitted on this chain: by its receipt, or as
-  /// replaced once its nonce is used by something else. Returns those still waiting; nothing new should
-  /// be sent while any is.
+  /// The transaction `from` mined at `nonce`, looked for from the block ours was signed at.
+  private async minedAt(from: Address, nonce: number, fromBlock: bigint): Promise<Mined | null> {
+    const latest = await this.c.pub.getBlockNumber({ cacheTime: 0 });
+    for (let b = fromBlock; b <= latest && b < fromBlock + BigInt(REPLACEMENT_SCAN_BLOCKS); b++) {
+      const blk = await this.c.pub.getBlock({ blockNumber: b, includeTransactions: true });
+      const t = blk.transactions.find((x: any) => x.from.toLowerCase() === from.toLowerCase() && x.nonce === nonce);
+      if (t) return t as unknown as Mined;
+    }
+    return null;
+  }
+
+  /// Settle every journaled transaction not yet settled on this chain: by its own receipt; by whatever mined at
+  /// its nonce instead (found in the blocks after it was signed); or as dropped when the node holds neither it
+  /// nor anything at its nonce. Returns those still unsettled; nothing is signed for their keys while any is.
   async reconcile(): Promise<JournalLine[]> {
     const open: JournalLine[] = [];
     for (const l of this.journal.pending(this.c.net.chainId)) {
@@ -89,11 +144,19 @@ export class Tx {
         throw e;
       });
       if (rc) { this.settle(l, rc); continue; }
-      if (l.from && l.nonce !== undefined && (await this.c.pub.getTransactionCount({ address: l.from as Address, blockTag: 'latest' })) > l.nonce) {
-        this.journal.add({ chainId: l.chainId, hash: l.hash, role: l.role, label: l.label, status: 'replaced' });
+      const used = await this.c.pub.getTransactionCount({ address: l.from as Address, blockTag: 'latest' });
+      if (used > l.nonce!) {
+        const mined = await this.minedAt(l.from as Address, l.nonce!, BigInt(l.sentBlock ?? 0));
+        if (mined) { this.settleReplaced(l, mined, await this.c.pub.getTransactionReceipt({ hash: mined.hash })); continue; }
+        open.push(l); // its nonce is used but the transaction that used it is not found yet: hold
         continue;
       }
-      open.push(l);
+      const known = await this.c.pub.getTransaction({ hash: l.hash as Hex }).then(() => true, (e) => {
+        if (e instanceof TransactionNotFoundError) return false;
+        throw e;
+      });
+      if (known) { open.push(l); continue; } // still waiting in the mempool
+      this.journal.add({ chainId: l.chainId, hash: l.hash, role: l.role, label: l.label, status: 'dropped' }); // nothing happened at its nonce
     }
     return open;
   }

@@ -1,11 +1,12 @@
-// Every transaction this code sends, as it happens: one line when the hash exists (before any waiting), one
-// when its outcome is known. The journal, not a decision record, is where gas comes from, so a receipt is
+// Every transaction this code sends, as it happens: one line when it is signed (hash, nonce and the signed
+// bytes, before it is broadcast), one when a node has accepted it, one when its outcome is known. The journal, not a decision record, is where gas comes from, so a receipt is
 // never lost to a timeout, a failed second leg or a crash, and each one counts once (by chain and hash).
 // `history` files (an earlier run of the same vault) are read but never written.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export type TxStatus = 'submitted' | 'success' | 'reverted' | 'replaced';
+export type TxStatus = 'signed' | 'submitted' | 'success' | 'reverted' | 'replaced' | 'dropped';
+const UNSETTLED: TxStatus[] = ['signed', 'submitted'];
 
 export interface JournalLine {
   t: string; chainId: number; hash: string; role: string; label: string;
@@ -14,6 +15,9 @@ export interface JournalLine {
   gasUsed?: string; gasWei?: string; // gasUsed × effectiveGasPrice, from the receipt
   block?: string;
   refusal?: string; // the decoded refusal a deliberately refused order was expected to hit
+  raw?: string; sentBlock?: string; // signed: the bytes that were broadcast, and the block they were signed at
+  by?: string; replacement?: 'repriced' | 'cancelled' | 'replaced'; // replaced: what mined at its nonce instead
+  replaces?: string; // the line for that transaction points back at ours
 }
 
 const read = (f: string): JournalLine[] => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -37,12 +41,12 @@ export class TxJournal {
     const m = new Map<string, JournalLine>();
     for (const l of this.lines()) {
       const prev = m.get(key(l));
-      m.set(key(l), prev && l.status === 'submitted' && prev.status !== 'submitted' ? prev : { ...prev, ...l });
+      m.set(key(l), prev && UNSETTLED.includes(l.status) && !UNSETTLED.includes(prev.status) ? prev : { ...prev, ...l });
     }
     return [...m.values()];
   }
 
-  pending(chainId: number): JournalLine[] { return this.latest().filter((l) => l.chainId === chainId && l.status === 'submitted'); }
+  pending(chainId: number): JournalLine[] { return this.latest().filter((l) => l.chainId === chainId && UNSETTLED.includes(l.status)); }
 
   /// Network fees paid on one chain by the given roles, each receipt once (up to a block, for a pinned mark).
   gasWei(chainId: number, roles: string[], atBlock?: bigint): bigint {

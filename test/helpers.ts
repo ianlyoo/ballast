@@ -38,7 +38,7 @@ export async function reverts(p: Promise<unknown>, name: string) {
 /// The agent key's network fees, priced independently from each agent receipt on chain (hashes from the journal).
 export async function agentGasOnChain(c: Clients, tx: Tx): Promise<bigint> {
   let g = 0n;
-  for (const l of tx.journal.latest().filter((x) => x.role === 'agent' && x.status !== 'submitted')) {
+  for (const l of tx.journal.latest().filter((x) => x.role === 'agent' && x.gasWei !== undefined)) {
     const rc = await c.pub.getTransactionReceipt({ hash: l.hash as `0x${string}` });
     g += rc.gasUsed * rc.effectiveGasPrice;
   }
