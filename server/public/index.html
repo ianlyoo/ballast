@@ -134,7 +134,7 @@ async function refresh() {
   $('net').replaceChildren('HSK Chain ' + s.network + ' (' + s.chainId + ') · ', el('a', { href: s.links.vault, target: '_blank' }, 'vault ↗'), ' · ', el('a', { href: s.links.pool, target: '_blank' }, 'HSKSwap pool ↗'), ' · chat model: ' + s.chatModel);
   const at = new Date(s.priceAt * 1000).toLocaleTimeString('en-GB');
   $('nav').textContent = usd(s.navUsd); $('split').textContent = `principal ${usd(s.principalUsd)} + fees ${usd(s.feesUsd)} · at ${s.fair.toFixed(5)}, ${at}`;
-  $('hold').textContent = `holding ${usd(s.holdUsd)} · start ${usd(s.startUsd)} (${sgn(s.vsStartUsd)}) · gas ${usd(s.gasUsd)}`;
+  $('hold').textContent = `holding ${usd(s.holdUsd)} · start ${usd(s.startUsd)} (${sgn(s.vsStartUsd)}) · gas ${(s.gasUsd / s.fair).toFixed(5)} HSK`;
   $('vs').textContent = sgn(s.vsHoldUsd) + ' (' + pct(s.vsHoldPct) + ')'; $('vs').className = 'v ' + (s.vsHoldPct >= 0 ? 'good' : 'bad');
   $('fees').textContent = usd(s.feesUsd);
   $('desk').textContent = s.stopped ? 'STOPPED' : s.paused ? 'PAUSED' : s.position ? (s.position.inRange ? 'In range' : 'Out of range') : 'Idle';
@@ -145,7 +145,7 @@ async function refresh() {
   const rows = $('rows'); rows.replaceChildren();
   for (const e of s.log) {
     const what = el('td', {}, e.reason);
-    if (e.nav) what.append(el('div', { class: 'ai' }, `at ${e.nav.fair}: value ${usd(e.nav.navUsd)} · fees ${usd(e.nav.feesUsd)} · gas ${usd(e.nav.gasUsd ?? 0)} · vs hold ${pct(e.nav.vsHoldPct)}`));
+    if (e.nav) what.append(el('div', { class: 'ai' }, `at ${e.nav.fair}: value ${usd(e.nav.navUsd)} · fees ${usd(e.nav.feesUsd)} · gas ${((e.nav.gasUsd ?? 0) / e.nav.fair).toFixed(5)} HSK · vs hold ${pct(e.nav.vsHoldPct)}`));
     if (e.kind === 'chat' && e.facts) what.append(el('div', { class: 'ai' }, `understood by ${e.facts.parsedBy} as ${JSON.stringify(e.facts.intent)}`));
     const links = el('div'); for (const t of e.txs || []) if (t.link.startsWith('http')) links.append(el('a', { href: t.link, target: '_blank' }, t.label + ' ↗'));
     what.append(links);

@@ -25,15 +25,18 @@ export interface Pnl {
 
 const big = (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toString() : v);
 
+const read = (f: string): Entry[] => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+
+/// Appends to `file`. `history` is an earlier record of the same vault (e.g. the demo run's ledger), read but
+/// never written, so the desk's gas and the decision log continue from it without altering it.
 export class Ledger {
-  constructor(public file: string) { mkdirSync(dirname(file), { recursive: true }); }
+  constructor(public file: string, private history: string[] = []) { mkdirSync(dirname(file), { recursive: true }); }
   add(e: Omit<Entry, 't'>): Entry {
     const full = { t: new Date().toISOString(), ...e };
     appendFileSync(this.file, JSON.stringify(full, big) + '\n');
     return full;
   }
   all(): Entry[] {
-    if (!existsSync(this.file)) return [];
-    return readFileSync(this.file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    return [...this.history.flatMap(read), ...read(this.file)];
   }
 }

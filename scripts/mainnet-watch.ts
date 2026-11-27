@@ -1,4 +1,4 @@
-// Read-only decision log on HSK Chain mainnet: every few minutes, apply the desk's own spread rule to the
+// Read-only decision log on HSK Chain mainnet: every few minutes, apply the desk's own trade rule to the
 // real HSKSwap WHSK/USDT pool and write down what the desk would do, with every input. Nothing is sent and
 // no key is used. Each line can be checked later: the block number pins the pool state, the exchange
 // prices carry their own timestamp.

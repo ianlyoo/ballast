@@ -1,7 +1,7 @@
 {
   "name": "ballast",
   "version": "1.0.0",
-  "description": "Ballast: an AI liquidity desk for HSKSwap V3 on HSK Chain",
+  "description": "Ballast: a liquidity desk agent for HSKSwap V3 on HSK Chain (quotes liquidity, is paid the fee)",
   "main": "index.js",
   "scripts": {
     "compile": "hardhat compile",

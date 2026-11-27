@@ -21,7 +21,8 @@ export const EXIT_GAS_UNITS = 1_200_000n;
 
 export interface Snapshot extends Pnl { state: DeskState; tokenId: bigint }
 
-const DESK_KINDS = new Set(['hold', 'rebalance', 'exit']);
+// every tx the agent key sent: its decisions, and the refused orders it was made to try (they cost gas too)
+const DESK_KINDS = new Set(['hold', 'rebalance', 'exit', 'refused']);
 
 export class Desk {
   private vaultAbi = vaultArtifact().abi;

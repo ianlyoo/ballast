@@ -86,7 +86,7 @@ export class Chat {
         const inRange = p ? fair >= a && fair <= b : false;
         return { intent, reply: [
           p ? `Position: ${a.toFixed(5)}–${b.toFixed(5)} USDT/HSK, ${inRange ? 'in range, earning fees' : 'OUT of range'}.` : 'No open position.',
-          `Inventory ${hsk(inv0, inv1).toFixed(1)} WHSK + ${usdt(inv0, inv1).toFixed(2)} USDT. At ${fair.toFixed(5)} (${new Date(snap.priceAt * 1000).toISOString().slice(11, 19)} UTC): principal ${usd(snap.principalUsd)}, fees ${usd(snap.feesUsd)}, agent gas ${usd(snap.gasUsd)}.`,
+          `Inventory ${hsk(inv0, inv1).toFixed(1)} WHSK + ${usdt(inv0, inv1).toFixed(2)} USDT. At ${fair.toFixed(5)} (${new Date(snap.priceAt * 1000).toISOString().slice(11, 19)} UTC): principal ${usd(snap.principalUsd)}, fees ${usd(snap.feesUsd)}, agent gas ${(snap.gasUsd / fair).toFixed(5)} HSK.`,
           `Against holding the deposit: ${usd(snap.vsHoldUsd)} (${pct(snap.vsHoldPct)}). Against the start value ${usd(snap.startUsd)}: ${usd(snap.vsStartUsd)}.`,
           `Settings: size ${s.sizePct}%, every ${s.intervalSec}s, risk ${s.risk}, loss limit ${s.lossLimitPct}%.${snap.state.stopped ? ' Vault is STOPPED.' : snap.state.paused ? ' Vault is PAUSED.' : ''}`,
         ].join(' ') };

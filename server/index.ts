@@ -24,7 +24,8 @@ const w: World = JSON.parse(readFileSync(join(worldDir, 'world.json'), 'utf8'));
 const net = networkFromEnv();
 const c = clients(net);
 const tx = new Tx(c);
-const ledger = new Ledger(process.env.LEDGER ?? join(worldDir, 'desk-ledger.jsonl'));
+// the run's own record stays as it was; the server continues it in its own file
+const ledger = new Ledger(process.env.LEDGER ?? join(worldDir, 'desk-ledger.jsonl'), [join(worldDir, 'ledger.jsonl')]);
 let feed: FairFeed;
 if (process.env.PATH_FILE) feed = ReplayFeed.fromFile(process.env.PATH_FILE);
 else { const f = new LiveFeed(); await f.seedHistory(); feed = f; }
