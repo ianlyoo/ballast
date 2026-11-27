@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { Risk, Settings } from './policy.js';
 import { secret } from './secrets.js';
+import { CodedError } from './errors.js';
+import { RISKS } from './settings.js';
 
 export type Intent =
   | { kind: 'settings'; changes: Partial<Pick<Settings, 'sizePct' | 'intervalSec' | 'risk' | 'lossLimitPct'>> }
@@ -22,6 +24,46 @@ export interface IntentParser {
 }
 
 export interface Parsed { intent: Intent; by: string; note?: string }
+
+// ---------------------------------------------------------------- validation
+
+const SETTING_KEYS = ['sizePct', 'intervalSec', 'risk', 'lossLimitPct'] as const;
+const BARE = ['pause', 'resume', 'status', 'explain', 'withdraw', 'unknown'] as const;
+
+/// The intent exactly as typed, or a refusal: every variant, every key, finite numbers, known enums.
+/// (Value bounds that the owner should hear about, like a 50% loss limit, are refused by chat with a reason.)
+export function validateIntent(x: unknown): Intent {
+  const bad = () => { throw new CodedError('intent_invalid'); };
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return bad();
+  const o = x as Record<string, unknown>;
+  const keys = Object.keys(o);
+  const only = (...allowed: string[]) => keys.every((k) => allowed.includes(k)) || bad();
+  const finite = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi) || bad();
+  if ((BARE as readonly unknown[]).includes(o.kind)) { only('kind'); return { kind: o.kind } as Intent; }
+  switch (o.kind) {
+    case 'settings': {
+      only('kind', 'changes');
+      const ch = o.changes as Record<string, unknown>;
+      if (!ch || typeof ch !== 'object' || Array.isArray(ch)) return bad();
+      const ck = Object.keys(ch);
+      if (!ck.length || !ck.every((k) => (SETTING_KEYS as readonly string[]).includes(k))) return bad();
+      if ('sizePct' in ch) finite(ch.sizePct, 0, 1e6);
+      if ('intervalSec' in ch) { finite(ch.intervalSec, 0, 1e9); if (!Number.isInteger(ch.intervalSec)) bad(); }
+      if ('lossLimitPct' in ch) finite(ch.lossLimitPct, 0, 1e6);
+      if ('risk' in ch && !RISKS.includes(ch.risk as Risk)) bad();
+      return { kind: 'settings', changes: ch as Extract<Intent, { kind: 'settings' }>['changes'] };
+    }
+    case 'stopBand':
+      only('kind', 'lowerPct', 'upperPct');
+      finite(o.lowerPct, 0.1, 90); finite(o.upperPct, 0.1, 1000);
+      return { kind: 'stopBand', lowerPct: o.lowerPct as number, upperPct: o.upperPct as number };
+    case 'assets':
+      only('kind', 'pair');
+      if (typeof o.pair !== 'string' || !/^[A-Za-z0-9]{1,10}\/[A-Za-z0-9]{1,10}$/.test(o.pair)) bad();
+      return { kind: 'assets', pair: (o.pair as string).toUpperCase() };
+    default: return bad();
+  }
+}
 
 // ---------------------------------------------------------------- deterministic fallback
 
@@ -53,9 +95,14 @@ export function parseChatRules(text: string): Intent {
   return { kind: 'unknown' };
 }
 
+/// The rules' own output goes through the same check; what fails it is `unknown`, never applied.
+export function rulesIntent(text: string): Parsed {
+  try { return { intent: validateIntent(parseChatRules(text)), by: 'rules' }; } catch { return { intent: { kind: 'unknown' }, by: 'rules', note: 'intent_invalid' }; }
+}
+
 export class RulesParser implements IntentParser {
   model = 'rules';
-  async parseChat(text: string): Promise<Parsed> { return { intent: parseChatRules(text), by: 'rules' }; }
+  async parseChat(text: string): Promise<Parsed> { return rulesIntent(text); }
 }
 
 // ---------------------------------------------------------------- Gemini (free tier)
@@ -94,14 +141,16 @@ export class GeminiParser implements IntentParser {
     return text;
   }
 
+  /// A model answer (fresh or cached) is applied only if it validates; otherwise the rules parse the text.
   async parseChat(text: string): Promise<Parsed> {
-    let note = 'model gave no intent';
+    let note: string;
     try {
-      const j = JSON.parse(await this.ask(CHAT_SYSTEM, text));
-      if (j && typeof j.kind === 'string') return { intent: j as Intent, by: this.model };
-    } catch (e) { note = (e as Error).message.slice(0, 160); }
-    return { intent: parseChatRules(text), by: 'rules', note };
+      return { intent: validateIntent(JSON.parse(await this.ask(CHAT_SYSTEM, text))), by: this.model };
+    } catch (e) { note = e instanceof CodedError ? e.code : e instanceof SyntaxError ? 'model_not_json' : 'model_failed'; }
+    const r = rulesIntent(text);
+    return { ...r, note: r.note ? `${note}; ${r.note}` : note };
   }
+
 }
 
 /** The free-tier model the chat uses; gemini-2.5-flash was withdrawn for new keys (404 on 11/27). */
