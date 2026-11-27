@@ -1,6 +1,6 @@
 {
  "gate": "Gate 1 (verdict 2026-11-27): reconciled exit on a pinned fork through the testnet position manager",
- "ranAt": "2026-11-27T10:11:49.430Z",
+ "ranAt": "2026-11-27T11:13:35.143Z",
  "fork": {
   "chainId": 133,
   "block": 36282525,
@@ -17,7 +17,7 @@
   "usdtIn": 14.999421
  },
  "pull": {
-  "tx": "0x674a3870285a5e95baec8f1d0d10fd93b24450d796ef6637c9f35e1379c220e5",
+  "tx": "0x29d79bfcdfdf7e041fad1baef2c34ecd901d6af826032b355044564250677ac5",
   "principal0": "3962560942294361514829",
   "principal1": "389424674",
   "fees0": "0",
@@ -31,11 +31,11 @@
   "spent": "15282178527852340370732"
  },
  "exitSwap": {
-  "tx": "0x7f8a2ba8057c25a425d6d96a1d3d486248b233458616851c92b1d4970fb2b59b",
+  "tx": "0x1aab0819f3d6232aabfc7e82f6da856ca76f23d50d1a7c6a6d83f7f8886eb9cc",
   "whskIn": "15282178527852340370732",
   "usdtOut": "1171790385"
  },
- "agentGasWei": "1582658880060561",
+ "agentGasWei": "1582646202018009",
  "reconciliation": {
   "deposits": [
    "20000000000000000000000",
@@ -83,10 +83,10 @@
   "navUsd": 3166.6041206443706,
   "principalUsd": 3166.5877976443708,
   "feesUsd": 0.016323,
-  "gasUsd": 0.00012661271040484488,
+  "gasUsd": 0.00012661169616144072,
   "capitalUsd": 3200,
   "holdUsd": 3200,
-  "vsHoldUsd": -33.39600596833998,
-  "vsCapitalUsd": -33.39600596833998
+  "vsHoldUsd": -33.396005967325436,
+  "vsCapitalUsd": -33.396005967325436
  }
 }
