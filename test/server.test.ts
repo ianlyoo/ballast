@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { chatApi, createApp } from '../server/app.js';
 import { missingVaultFunctions } from '../src/abi.js';
+import { completedWorld, recordCompletedWorld } from '../src/worlds.js';
 import { Chat, PENDING_TTL_MS } from '../src/chat.js';
 import { Desk } from '../src/desk.js';
 import { SettingsStore } from '../src/settings.js';
@@ -321,5 +322,16 @@ describe('server start: the world must match this build', () => {
     const t3 = missingVaultFunctions(fixture('testnet-3'));
     assert.ok(t3.includes('setStopBand') && t3.includes('stopCount'), `testnet-3 predates the band-only setter and the stop count (${t3})`);
     assert.deepEqual(missingVaultFunctions('0x'), missingVaultFunctions(undefined));
+  });
+
+  it('the default world is the last demo run that completed, whatever its directory is called', () => {
+    const runs = mkdtempSync(join(tmpdir(), 'ballast-runs-'));
+    assert.throws(() => completedWorld('testnet', runs), /no completed testnet demo run/);
+    // an older numbered world, then a run under the demo's default timestamped name that completes
+    recordCompletedWorld('testnet', join(runs, 'testnet-3'), '0x3', runs);
+    recordCompletedWorld('testnet', join(runs, 'testnet-2026-12-01T03-00-00'), '0x4', runs);
+    // a later run that stopped part-way records nothing; another network's record is its own
+    recordCompletedWorld('fork', join(runs, 'fork-9'), '0xf', runs);
+    assert.equal(completedWorld('testnet', runs), join(runs, 'testnet-2026-12-01T03-00-00'));
   });
 });

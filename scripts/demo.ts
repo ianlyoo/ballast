@@ -24,6 +24,7 @@ import { DEFAULT_SETTINGS } from '../src/policy.js';
 import { DEMO_DEFAULTS, Tx, deployDemo, takerMoveTo, takerReplay, type TxRecord, type World } from '../src/setup.js';
 import { SettingsStore } from '../src/settings.js';
 import { clients } from '../src/wallet.js';
+import { recordCompletedWorld } from '../src/worlds.js';
 
 const net = networkFromEnv();
 const c = clients(net);
@@ -168,6 +169,7 @@ const summary = {
   txs: tx.log.map((r) => ({ label: r.label, link: r.link, gasUsed: r.gasUsed, role: r.role, ...(r.error ? { error: r.error } : {}) })),
 };
 save('summary.json', summary);
+recordCompletedWorld(net.name, runDir, w.vault); // the desk server's default world from now on
 const f = (x: number) => `${x < 0 ? '−' : ''}$${Math.abs(x).toFixed(2)}`;
 console.log('\n3. Result (USDT at one exchange price; agent gas counted once)');
 if (beforeStress) console.log(`  before the crash, at ${beforeStress.fair}: value ${f(beforeStress.navUsd)} (principal ${f(beforeStress.principalUsd)} + fees ${f(beforeStress.feesUsd)}), gas ${(beforeStress.gasUsd / beforeStress.fair).toFixed(5)} HSK; vs holding ${f(beforeStress.vsHoldUsd)} (${beforeStress.vsHoldPct.toFixed(2)}%), vs net capital in ${f(beforeStress.vsCapitalUsd)}`);

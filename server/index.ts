@@ -5,10 +5,10 @@
 // one-time link the server writes to .ballast/login-url (mode 0600; the console prints only the path).
 //   company secret feed token-hsk-testnet-deployer mac-mini-gemini-api-free -- \
 //     env BALLAST_NETWORK=testnet STDIN_SECRETS=seed,gemini INTENT_MODEL=gemini npx tsx server/index.ts
-// WORLD picks the run directory (default: the newest runs/testnet-N). Before any key is loaded into the chat
+// WORLD picks the run directory (default: the network's last completed demo run, runs/<network>-latest.json). Before any key is loaded into the chat
 // or the loop starts, the world's vault is read from the chain and must answer every function this code calls.
 import { createServer } from 'node:http';
-import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { missingVaultFunctions } from '../src/abi.js';
@@ -24,17 +24,13 @@ import { DEFAULT_SETTINGS, inRange, type Mandate } from '../src/policy.js';
 import { Tx, type World } from '../src/setup.js';
 import { SettingsStore } from '../src/settings.js';
 import { clients } from '../src/wallet.js';
+import { completedWorld } from '../src/worlds.js';
 import { chatApi, createApp } from './app.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const newestTestnet = () => {
-  const n = readdirSync('runs').map((d) => /^testnet-(\d+)$/.exec(d)?.[1]).filter(Boolean).map(Number).sort((a, b) => b - a)[0];
-  if (n === undefined) throw new Error('no runs/testnet-N world: set WORLD');
-  return `runs/testnet-${n}`;
-};
-const worldDir = process.env.WORLD ?? newestTestnet();
-const w: World = JSON.parse(readFileSync(join(worldDir, 'world.json'), 'utf8'));
 const net = networkFromEnv();
+const worldDir = process.env.WORLD ?? completedWorld(net.name);
+const w: World = JSON.parse(readFileSync(join(worldDir, 'world.json'), 'utf8'));
 const c = clients(net);
 const missing = missingVaultFunctions(await c.pub.getCode({ address: w.vault }));
 if (missing.length) {
