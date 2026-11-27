@@ -12,7 +12,7 @@ function load(): Promise<Map<string, string>> {
     const got = new Map<string, string>();
     const rl = readline.createInterface({ input: process.stdin });
     rl.on('line', (l) => { got.set(names[got.size], l.trim()); if (got.size === names.length) { rl.close(); } });
-    rl.once('close', () => (got.size === names.length ? resolve(got) : reject(new Error(`stdin gave ${got.size} of ${names.length} secrets (${names.join(',')})`))));
+    rl.once('close', () => (got.size === names.length ? resolve(got) : reject(new Error(`stdin gave ${got.size} of ${names.length} secrets (${names.join(',')})`)) /* names only, never values */));
   });
 }
 

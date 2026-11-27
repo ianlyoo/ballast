@@ -123,7 +123,7 @@ export class GeminiParser implements IntentParser {
   private async ask(system: string, user: string): Promise<string> {
     const id = createHash('sha256').update(`${this.model}\n${system}\n${user}`).digest('hex').slice(0, 32);
     if (this.cache[id] !== undefined) return this.cache[id];
-    if (!this.key) throw new Error('no Gemini key and no cached answer');
+    if (!this.key) throw new CodedError('model:no_key');
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent`, {
       method: 'POST', signal: AbortSignal.timeout(30_000),
       headers: { 'content-type': 'application/json', 'x-goog-api-key': this.key },
@@ -133,7 +133,7 @@ export class GeminiParser implements IntentParser {
         generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 800, ...(this.model.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}) },
       }),
     });
-    if (!r.ok) throw new Error(`gemini ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    if (!r.ok) throw new CodedError(`model:http_${r.status}`); // the body is not kept: it can echo the request
     const j: any = await r.json();
     const text: string = j.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? '').join('') ?? '';
     this.cache[id] = text;
@@ -146,7 +146,7 @@ export class GeminiParser implements IntentParser {
     let note: string;
     try {
       return { intent: validateIntent(JSON.parse(await this.ask(CHAT_SYSTEM, text))), by: this.model };
-    } catch (e) { note = e instanceof CodedError ? e.code : e instanceof SyntaxError ? 'model_not_json' : 'model_failed'; }
+    } catch (e) { note = e instanceof CodedError ? e.code : e instanceof SyntaxError ? 'model_not_json' : 'model:unreachable'; }
     const r = rulesIntent(text);
     return { ...r, note: r.note ? `${note}; ${r.note}` : note };
   }

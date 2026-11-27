@@ -16,7 +16,7 @@ import { parserFromEnv } from '../src/intent.js';
 import { TxJournal } from '../src/journal.js';
 import { Ledger } from '../src/ledger.js';
 import { ageOf, isFresh, LiveFeed, ReplayFeed, type FairFeed } from '../src/market.js';
-import { CodedError } from '../src/errors.js';
+import { CodedError, errorCode } from '../src/errors.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
 import { Tx, type World } from '../src/setup.js';
 import { SettingsStore } from '../src/settings.js';
@@ -61,10 +61,9 @@ async function loop() {
       console.log(`[tick] ${r.action.kind}: ${r.entry.reason}`);
     });
   } catch (e) {
-    const err = e as { shortMessage?: string; details?: string; message: string };
-    const reason = ([err.shortMessage, err.details].filter(Boolean).join(' — ') || err.message).slice(0, 400);
-    ledger.add({ kind: 'error', reason });
-    console.error('[tick] error', reason);
+    const code = errorCode(e); // a code only: upstream text can carry URLs, bodies or credentials
+    ledger.add({ kind: 'error', reason: `Tick failed: ${code}.`, facts: { error: code } });
+    console.error('[tick] error', code);
   }
   setTimeout(loop, desk.settings.intervalSec * 1000);
 }

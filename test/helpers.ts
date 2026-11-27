@@ -7,11 +7,13 @@ import { clients, type Clients } from '../src/wallet.js';
 
 const ROLES = ['owner', 'agent', 'keeper', 'taker', 'lp'] as const;
 
-/// Test keys derived from a public label (they hold nothing anywhere real); the fork funds them with gas.
+/// Test keys derived from a public label (they hold nothing anywhere real), injected as the clients' key
+/// source; the fork funds them with gas. Nothing goes through the environment.
+export const testKeys = async (r: string) => keccak256(toBytes(`ballast-fork-test:${r}`));
+
 export async function forkClients(): Promise<Clients> {
-  for (const r of ROLES) process.env[`${r.toUpperCase()}_KEY`] = keccak256(toBytes(`ballast-fork-test:${r}`));
   process.env.BALLAST_NETWORK = 'fork';
-  const c = clients(networkFromEnv());
+  const c = clients(networkFromEnv(), testKeys);
   for (const r of ROLES) await c.pub.request({ method: 'hardhat_setBalance' as any, params: [(await c.account(r)).address, '0x21E19E0C9BAB2400000'] as any });
   return c;
 }

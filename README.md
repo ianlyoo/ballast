@@ -139,8 +139,8 @@ RPC_URL=http://127.0.0.1:8545 npx tsx --test test/vault.test.ts
 FORK_URL=https://mainnet.hsk.xyz FORK_CHAIN=177 npx hardhat node --port 8546    # fork of HSK mainnet
 FORK_CHAIN=177 RPC_URL=http://127.0.0.1:8546 npx tsx --test test/mainnet-fork.test.ts
 
-# the whole story from one script (keys: OWNER_KEY, AGENT_KEY, KEEPER_KEY, TAKER_KEY, LP_KEY,
-# or one seed on stdin with STDIN_SECRETS=seed); BALLAST_NETWORK=fork|testnet
+# the whole story from one script; keys come only from one seed on stdin (STDIN_SECRETS=seed),
+# each role's key derived from it in src/wallet.ts; BALLAST_NETWORK=fork|testnet
 BALLAST_NETWORK=testnet npx tsx scripts/demo.ts
 
 # chat + dashboard on a deployed world, ticking against the live HSK price

@@ -3,6 +3,7 @@
 // no key is used. Each line can be checked later: the block number pins the pool state, the exchange
 // prices carry their own timestamp.
 //   npx tsx scripts/mainnet-watch.ts              (loops; WATCH_EVERY_SEC=300, WATCH_ONCE=1 for one line)
+import { errorCode } from '../src/errors.js';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { createPublicClient, http, parseAbi, type Address } from 'viem';
 import { poolAbi } from '../src/abi.js';
@@ -76,7 +77,7 @@ async function once() {
 
 const every = Number(process.env.WATCH_EVERY_SEC ?? 300) * 1000;
 for (;;) {
-  try { await once(); } catch (e) { console.error(`${new Date().toISOString()} skipped: ${(e as Error).message.slice(0, 200)}`); }
+  try { await once(); } catch (e) { console.error(`${new Date().toISOString()} skipped: ${errorCode(e)}`); }
   if (process.env.WATCH_ONCE === '1') break;
   await new Promise((r) => setTimeout(r, every));
 }
