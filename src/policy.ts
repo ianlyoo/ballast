@@ -68,7 +68,10 @@ export function tickForUsdPrice(s: Pick<DeskState, 'hskIsToken0' | 'dec0' | 'dec
   return s.hskIsToken0 ? tickAtPrice(usdPerHsk, s.dec0, s.dec1) : tickAtPrice(1 / usdPerHsk, s.dec0, s.dec1);
 }
 
-export function rangeFor(s: DeskState, settings: Settings): { tickLower: number; tickUpper: number; halfWidth: number } {
+/// The quote's range: centred on the exchange price, as wide as the risk setting within the mandate's widths,
+/// and inside the stop band. Where the band cuts it, it slides inward at full width rather than narrowing below
+/// minWidth; when the band itself is narrower than minWidth no range can be minted and this returns null.
+export function rangeFor(s: DeskState, settings: Settings): { tickLower: number; tickUpper: number; halfWidth: number } | null {
   const center = tickForUsdPrice(s, s.fair);
   let half = RISK_HALF_WIDTH[settings.risk];
   half = Math.max(half, Math.ceil(s.mandate.minWidth / 2), s.spacing);
@@ -76,8 +79,11 @@ export function rangeFor(s: DeskState, settings: Settings): { tickLower: number;
   let tickLower = alignTick(center - half, s.spacing, 'down');
   let tickUpper = alignTick(center + half, s.spacing, 'up');
   while (tickUpper - tickLower > s.mandate.maxWidth) { tickLower += s.spacing; if (tickUpper - tickLower > s.mandate.maxWidth) tickUpper -= s.spacing; }
-  tickLower = Math.max(tickLower, alignTick(s.mandate.stopLower, s.spacing, 'up'));
-  tickUpper = Math.min(tickUpper, alignTick(s.mandate.stopUpper, s.spacing, 'down'));
+  const lo = alignTick(s.mandate.stopLower, s.spacing, 'up'), hi = alignTick(s.mandate.stopUpper, s.spacing, 'down');
+  if (hi - lo < s.mandate.minWidth) return null;
+  const width = Math.min(tickUpper - tickLower, hi - lo);
+  if (tickLower < lo) { tickLower = lo; tickUpper = lo + width; }
+  if (tickUpper > hi) { tickUpper = hi; tickLower = hi - width; }
   return { tickLower, tickUpper, halfWidth: half };
 }
 
@@ -120,10 +126,12 @@ export function decide(s: DeskState, settings: Settings): Action {
 
   const size = BigInt(Math.round(settings.sizePct * 100));
   const range = rangeFor(s, settings);
+  if (!range) return { kind: 'hold', reason: `The stop band is narrower than the mandate's minimum width (${s.mandate.minWidth} ticks): no range can be quoted inside it; waiting for the owner.`, facts };
 
   // 2. Inventory trade: the pool is off the exchange price by more than the fee plus a buffer -> one bounded
   //    swap toward the exchange price (paying the pool fee), then re-quote. Inside fee + buffer -> wait.
   let swap: null | { zeroForOne: boolean; amountIn: bigint; limitTick: number } = null;
+  let noRoom: string | null = null;
   const edgeBps = s.feeBps + settings.tradeBufferBps;
   if (Math.abs(gapBps) > edgeBps) {
     // pool tick must move to fairTick; moving up means buying token0 with token1 (oneForZero)
@@ -133,7 +141,10 @@ export function decide(s: DeskState, settings: Settings): Action {
     const idle = zeroForOne ? s.bal0 + (s.position?.amount0 ?? 0n) : s.bal1 + (s.position?.amount1 ?? 0n);
     const cap = zeroForOne ? s.mandate.maxSwapIn0 : s.mandate.maxSwapIn1;
     const amountIn = min((idle * size) / 10000n, cap);
-    if (amountIn > 0n) swap = { zeroForOne, amountIn, limitTick };
+    // the limit is held within maxSwapMove of the TWAP; if that puts it behind the spot, the trade has no room
+    const room = zeroForOne ? limitTick < s.spotTick : limitTick > s.spotTick;
+    if (!room) noRoom = `Pool is ${Math.abs(gapBps)} bps off exchanges, but within ${s.mandate.maxSwapMove} ticks of its TWAP there is no room to trade toward the exchange price (limit ${limitTick}, spot ${s.spotTick}): no inventory trade.`;
+    else if (amountIn > 0n) swap = { zeroForOne, amountIn, limitTick };
   }
 
   const needsRecentre = !s.position
@@ -141,6 +152,7 @@ export function decide(s: DeskState, settings: Settings): Action {
     || Math.abs(fairTick - (s.position.tickLower + s.position.tickUpper) / 2) > range.halfWidth / 2;
 
   if (!swap && !needsRecentre) {
+    if (noRoom) return { kind: 'hold', reason: `${noRoom} The quote stands.`, facts: { ...facts, edgeBps } };
     const wait = `Pool is ${Math.abs(gapBps)} bps ${gapBps >= 0 ? 'below' : 'above'} exchanges, inside the ${edgeBps} bps fee + buffer: no trade.`;
     return { kind: 'hold', reason: `${wait} Range still centred on the exchange price; the quote stands.`, facts: { ...facts, edgeBps } };
   }
@@ -159,6 +171,7 @@ export function decide(s: DeskState, settings: Settings): Action {
     amount1: min((total1 * size) / 10000n, s.mandate.maxAmount1),
   };
   const why = [
+    noRoom,
     swap ? `Pool is ${Math.abs(gapBps)} bps ${gapBps > 0 ? 'below' : 'above'} exchanges, past the ${edgeBps} bps fee + buffer: one inventory trade toward the exchange price.` : null,
     !s.position ? 'No position: quoting liquidity around the exchange price.' : needsRecentre ? 'Exchange price moved away from the range centre: re-centring.' : 'Re-quoting after the inventory trade.',
   ].filter(Boolean).join(' ');

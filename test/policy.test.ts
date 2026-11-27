@@ -56,7 +56,7 @@ describe('policy', () => {
   });
   it('with a centred quote, a small gap is a WAIT that states its inputs', () => {
     const s = base(); const t = tickForUsdPrice(s, 0.08 * 0.997);
-    const r = rangeFor(s, DEFAULT_SETTINGS);
+    const r = rangeFor(s, DEFAULT_SETTINGS)!;
     const pos = { tickLower: r.tickLower, tickUpper: r.tickUpper, amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n };
     const a = decide({ ...s, position: pos, spotTick: t, twapTick: t, poolPrice: 0.08 * 0.997 }, DEFAULT_SETTINGS);
     assert.equal(a.kind, 'hold');
@@ -87,7 +87,7 @@ describe('policy', () => {
     assert.equal(decide(base({ fair: 0.06, riskUsd: 0 }), DEFAULT_SETTINGS).kind, 'hold', 'all USDT already: nothing to exit');
   });
   it('risk setting widens or tightens the range', () => {
-    const w = (risk: 'low' | 'high') => { const r = rangeFor(base(), { ...DEFAULT_SETTINGS, risk }); return r.tickUpper - r.tickLower; };
+    const w = (risk: 'low' | 'high') => { const r = rangeFor(base(), { ...DEFAULT_SETTINGS, risk })!; return r.tickUpper - r.tickLower; };
     assert.ok(w('low') > w('high'));
   });
 });
@@ -120,5 +120,36 @@ describe('in range is the pool price inside the position', () => {
     const exchangeTick = tickForUsdPrice(s, 1.0001 ** 0 * 1e12); // the exchange price maps to the middle of the range
     assert.ok(exchangeTick > p.tickLower && exchangeTick < p.tickUpper);
     assert.equal(inRange(p, 900), false, 'pool spot outside: no fees, whatever the exchange says');
+  });
+});
+
+describe('the planner proposes only what the vault can execute', () => {
+  const t = tickForUsdPrice(base(), 0.08);
+  it('a range cut by the stop band slides inward at full width instead of narrowing below minWidth', () => {
+    const m = { ...base().mandate, minWidth: 1000, stopLower: t - 100, stopUpper: t + 3000 };
+    const a = decide(base({ mandate: m }), { ...DEFAULT_SETTINGS, risk: 'high' });
+    assert.equal(a.kind, 'rebalance');
+    if (a.kind !== 'rebalance') return;
+    const { tickLower, tickUpper } = a.mint!;
+    assert.ok(tickUpper - tickLower >= m.minWidth && tickUpper - tickLower <= m.maxWidth, `width ${tickUpper - tickLower}`);
+    assert.ok(tickLower >= m.stopLower && tickUpper <= m.stopUpper, 'inside the band');
+    assert.equal(tickLower % 60, 0); assert.equal(tickUpper % 60, 0);
+  });
+  it('a stop band narrower than minWidth is an explicit WAIT, not an order the vault refuses', () => {
+    const a = decide(base({ mandate: { ...base().mandate, minWidth: 1000, stopLower: t - 200, stopUpper: t + 200 } }), DEFAULT_SETTINGS);
+    assert.equal(a.kind, 'hold');
+    assert.match(a.reason, /narrower than the mandate's minimum width/);
+  });
+  it('a swap limit held behind the spot by the TWAP bound is dropped, with the reason', () => {
+    // pool 1000 ticks under fair, TWAP 400 further under it: twap + maxSwapMove lands below the spot
+    const s = base({ spotTick: t - 1000, twapTick: t - 1400, poolPrice: 0.08 * 0.9, mandate: { ...base().mandate, maxSwapMove: 300 } });
+    const a = decide(s, DEFAULT_SETTINGS);
+    assert.ok(a.kind === 'rebalance' && a.swap === null, 'no swap in the plan');
+    assert.match(a.reason, /no room to trade/);
+    const r = rangeFor(s, DEFAULT_SETTINGS)!;
+    const centred = { tickLower: r.tickLower, tickUpper: r.tickUpper, amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n };
+    const h = decide({ ...s, position: centred }, DEFAULT_SETTINGS);
+    assert.equal(h.kind, 'hold');
+    assert.match(h.reason, /no room to trade/);
   });
 });
