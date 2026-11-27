@@ -2,9 +2,10 @@
 // mandate and either applies it (off-chain settings) or prepares an on-chain change that waits for the
 // owner's explicit confirmation (stop band, pause, withdraw).
 // Chat is the only store of pending on-chain actions. Each one belongs to the session that previewed it, has
-// a random id and a digest of its exact call list (function, arguments, destination, amounts or their
-// maxima), expires, and runs at most once; cancel removes that exact id. Calls that depend on the vault's
-// state are resolved at the preview, resolved again at the confirmation, and refused if they differ.
+// a random id and a digest of its exact call list (function, arguments, destination, amounts), expires, and
+// runs at most once; cancel removes that exact id. The call list is built once, from one read of the vault,
+// and stored with the preview; the confirmation sends exactly those calls, and is refused if anything that
+// read saw is different when it is read again.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Address } from 'viem';
 import { erc20Abi, vaultArtifact } from './abi.js';
@@ -19,13 +20,13 @@ import type { Tx, TxRecord, World } from './setup.js';
 import type { Clients } from './wallet.js';
 
 export interface PendingView { id: string; digest: string; summary: string; expiresAt: number; calls: OwnerCall[] }
-/// One owner call as previewed. For `withdraw` the amount is a maximum: what is sent is the lesser of it and the balance.
-/// `position` names the position an `ownerClose` was previewed against (in the digest; the vault closes its current one).
-export interface OwnerCall { label: string; fn: string; args: unknown[]; position?: string }
+/// One owner call, exactly as it is sent.
+export interface OwnerCall { label: string; fn: string; args: unknown[] }
+/// What a preview read, and how to read it again.
+type Inputs = { read: () => Promise<string>; seen: string };
 interface PendingAction extends PendingView {
   session: string;
-  /// the state the call list was built from, as `recheck` reads it again at the confirmation; they must be equal
-  recheck?: () => Promise<string>; seen?: string;
+  inputs?: Inputs; // read again at the confirmation; it must equal what the calls were built from
   until?: number; // when the price the action was computed from expires: no call is signed after it
 }
 export interface ChatReply { reply: string; intent: Intent; pending?: PendingView; parsedBy?: string }
@@ -53,29 +54,20 @@ export class Chat {
     return this.c.pub.readContract({ address, abi, functionName, args }) as Promise<T>;
   }
 
-  /// Unpause if paused; lift the stop if stopped, naming the stop (the vault refuses if it has stopped again since).
-  private async resumeCalls(): Promise<OwnerCall[]> {
-    const [paused, stopped, stops] = await Promise.all([this.read<boolean>('paused'), this.read<boolean>('stopped'), this.read<number>('stopCount')]);
-    return [
-      ...(paused ? [{ label: 'owner: unpause', fn: 'setPaused', args: [false] }] : []),
-      ...(stopped ? [{ label: `owner: resume after stop-out #${stops}`, fn: 'resume', args: [Number(stops)] }] : []),
-    ];
+  /// One read of the vault (each field is an input to some preview), as it would be compared at a confirmation.
+  private inputs<T>(read: () => Promise<T>) {
+    return async (): Promise<{ v: T; inputs: Inputs }> => { const v = await read(); return { v, inputs: { read: async () => json(await read()), seen: json(v) } }; };
   }
-
-  /// Close the position if there is one; then withdraw each token to the owner, at most what the vault holds
-  /// now for it (idle + the position's principal and owed fees, as the position manager would pay them).
-  private async withdrawCalls(): Promise<OwnerCall[]> {
-    const snap = await this.desk.snapshot(this.desk.lastQuote?.price ?? 0);
-    const st = snap.state, p = st.position;
-    const max0 = st.bal0 + (p ? p.amount0 + p.fees0 : 0n), max1 = st.bal1 + (p ? p.amount1 + p.fees1 : 0n);
-    const [t0, t1] = this.w.hskIsToken0 ? [this.w.hsk, this.w.usd] : [this.w.usd, this.w.hsk];
-    return [
-      ...(snap.tokenId !== 0n ? [{ label: `owner: close position #${snap.tokenId}`, fn: 'ownerClose', args: [], position: String(snap.tokenId) }] : []),
-      ...([[t0, max0], [t1, max1]] as [Address, bigint][]).filter(([, m]) => m > 0n).map(([t, m]) => ({ label: 'owner: withdraw', fn: 'withdraw', args: [t, this.w.owner, m] })),
-    ];
-  }
-  /// what a withdrawal's confirmation must find unchanged: which calls, which position, which tokens to whom (amounts are maxima)
-  private shape = (calls: OwnerCall[]) => json(calls.map((c) => ({ fn: c.fn, position: c.position, args: c.fn === 'withdraw' ? c.args.slice(0, 2) : c.args })));
+  private status = this.inputs(async () => {
+    const [paused, stopped, stopCount, tokenId] = await Promise.all([this.read<boolean>('paused'), this.read<boolean>('stopped'), this.read<number>('stopCount'), this.read<bigint>('tokenId')]);
+    return { paused, stopped, stopCount: Number(stopCount), tokenId };
+  });
+  private holdings = this.inputs(async () => {
+    const [paused, tokenId, bh, bu] = await Promise.all([this.read<boolean>('paused'), this.read<bigint>('tokenId'),
+      this.read<bigint>('balanceOf', [this.w.vault], this.w.hsk, erc20Abi), this.read<bigint>('balanceOf', [this.w.vault], this.w.usd, erc20Abi)]);
+    return { paused, tokenId, bh, bu };
+  });
+  private band = this.inputs(async () => { const m = await this.mandate(); return { stopLower: m.stopLower, stopUpper: m.stopUpper }; });
 
   async handle(session: string, text: string): Promise<ChatReply> {
     const parsed = await this.parser.parseChat(text);
@@ -114,32 +106,44 @@ export class Chat {
         const q = await this.fresh(intent);
         if (!('price' in q)) return q;
         const fair = q.price;
-        const m = await this.mandate();
+        const { v: m, inputs } = await this.band();
         const st = { hskIsToken0: this.w.hskIsToken0, dec0: this.w.dec0, dec1: this.w.dec1 };
         const lo = fair * (1 - intent.lowerPct / 100), hi = fair * (1 + intent.upperPct / 100);
         const a = tickForUsdPrice(st, lo), b = tickForUsdPrice(st, hi);
-        const next = { ...m, stopLower: Math.min(a, b), stopUpper: Math.max(a, b) };
+        const next = { stopLower: Math.min(a, b), stopUpper: Math.max(a, b) };
         const looser = next.stopLower < m.stopLower || next.stopUpper > m.stopUpper;
         const summary = `Set the vault's stop band (executed by a keeper) to ${lo.toFixed(5)}–${hi.toFixed(5)} USDT/HSK (−${intent.lowerPct}% / +${intent.upperPct}% from ${fair.toFixed(5)}, ${q.source} at ${utc(q)})${looser ? ' — this LOOSENS the stop' : ''}.`;
         // only the band is written (setStopBand), so no other limit can be written back; and the preview lives
         // only as long as the quote it was priced from
-        return this.ask(session, intent, summary, [{ label: 'owner: setStopBand', fn: 'setStopBand', args: [next.stopLower, next.stopUpper] }], { until: (q.at + MAX_QUOTE_AGE_S) * 1000 });
+        return this.ask(session, intent, summary, [{ label: 'owner: setStopBand', fn: 'setStopBand', args: [next.stopLower, next.stopUpper] }], { until: (q.at + MAX_QUOTE_AGE_S) * 1000, inputs });
       }
       case 'pause': return this.ask(session, intent, 'Pause the agent on chain (it can do nothing until you resume; the keeper stop still works).', [{ label: 'owner: pause', fn: 'setPaused', args: [true] }]);
       case 'resume': {
-        const calls = await this.resumeCalls();
+        // unpause if paused; lift the stop if stopped, naming it (the vault refuses if it has stopped again since)
+        const { v, inputs } = await this.status();
+        const calls: OwnerCall[] = [
+          ...(v.paused ? [{ label: 'owner: unpause', fn: 'setPaused', args: [false] }] : []),
+          ...(v.stopped ? [{ label: `owner: resume after stop-out #${v.stopCount}`, fn: 'resume', args: [v.stopCount] }] : []),
+        ];
         if (!calls.length) return { intent, reply: 'Nothing to resume: the vault is neither paused nor stopped.' };
-        const stop = calls.find((c) => c.fn === 'resume');
-        const summary = [calls.some((c) => c.fn === 'setPaused') ? 'Unpause the agent' : '', stop ? `lift stop-out #${stop.args[0]} (refused on chain if the vault stops again before this is mined)` : ''].filter(Boolean).join(' and ');
-        return this.ask(session, intent, `${summary[0].toUpperCase()}${summary.slice(1)}.`, calls, { expect: json, resolve: () => this.resumeCalls() });
+        const summary = [v.paused ? 'Unpause the agent' : '', v.stopped ? `lift stop-out #${v.stopCount} (refused on chain if the vault stops again before this is mined)` : ''].filter(Boolean).join(' and ');
+        return this.ask(session, intent, `${summary[0].toUpperCase()}${summary.slice(1)}.`, calls, { inputs });
       }
       case 'withdraw': {
-        const calls = await this.withdrawCalls();
-        if (!calls.length) return { intent, reply: 'The vault holds nothing to withdraw.' };
-        const d = (t: unknown) => (t === this.w.hsk ? [this.w.hskIsToken0 ? this.w.dec0 : this.w.dec1, 'WHSK'] : [this.w.hskIsToken0 ? this.w.dec1 : this.w.dec0, 'USDT']) as [number, string];
-        const amounts = calls.filter((c) => c.fn === 'withdraw').map((c) => { const [dec, sym] = d(c.args[0]); return `${(Number(c.args[2] as bigint) / 10 ** dec).toFixed(dec === 6 ? 2 : 4)} ${sym}`; });
-        const summary = `${calls[0].fn === 'ownerClose' ? 'Close the position, then w' : 'W'}ithdraw to ${this.w.owner} at most ${amounts.join(' and ')} (what the vault holds now, fees included; anything that arrives later stays in the vault).`;
-        return this.ask(session, intent, summary, calls, { expect: this.shape, resolve: () => this.withdrawCalls() });
+        // a position's proceeds are not known until it is closed, so a withdrawal with one open is two steps:
+        // pause the agent and close that position (by id), then withdraw the exact balances that are idle
+        const { v, inputs } = await this.holdings();
+        if (v.tokenId !== 0n) {
+          const calls: OwnerCall[] = [...(v.paused ? [] : [{ label: 'owner: pause', fn: 'setPaused', args: [true] }]),
+            { label: `owner: close position #${v.tokenId}`, fn: 'ownerClose', args: [v.tokenId] }];
+          return this.ask(session, intent, `${v.paused ? 'Close' : 'Pause the agent and close'} position #${v.tokenId} (refused on chain if the vault holds another by then). Then ask again to withdraw what the vault holds.`, calls, { inputs });
+        }
+        const [dh, du] = this.w.hskIsToken0 ? [this.w.dec0, this.w.dec1] : [this.w.dec1, this.w.dec0];
+        const legs = ([[this.w.hsk, v.bh, dh, 'WHSK'], [this.w.usd, v.bu, du, 'USDT']] as [Address, bigint, number, string][]).filter(([, b]) => b > 0n);
+        if (!legs.length) return { intent, reply: 'The vault holds nothing to withdraw.' };
+        const calls = legs.map(([t, b]) => ({ label: 'owner: withdraw', fn: 'withdraw', args: [t, this.w.owner, b] }));
+        const amounts = legs.map(([, b, dec, sym]) => `${(Number(b) / 10 ** dec).toFixed(dec === 6 ? 2 : 4)} ${sym}`);
+        return this.ask(session, intent, `Withdraw ${amounts.join(' and ')} to ${this.w.owner} (exactly what the vault holds now; refused if that changes before you confirm).`, calls, { inputs });
       }
       case 'assets': return { intent, reply: `This vault is bound on chain to one pool (mock WHSK/USDT 0.3%, ${this.w.pool}). Another pair means another vault: \`npm run deploy\` with that pool. ${intent.pair} is not switched.` };
       case 'explain': {
@@ -172,17 +176,13 @@ export class Chat {
   }
 
   /// A new preview replaces the session's earlier one, so a session has at most one action waiting. The digest
-  /// covers the chain, the vault and the exact call list. A state-dependent list (`resolve`) is expected to resolve
-  /// at the confirmation to what this preview shows (`expect` of the previewed calls themselves, not of another read).
-  private async ask(session: string, intent: Intent, summary: string, calls: OwnerCall[],
-    o: { until?: number; resolve?: () => Promise<OwnerCall[]>; expect?: (calls: OwnerCall[]) => string } = {}): Promise<ChatReply> {
+  /// covers the chain, the vault and the exact call list; `inputs` is the read the list was built from.
+  private async ask(session: string, intent: Intent, summary: string, calls: OwnerCall[], o: { until?: number; inputs?: Inputs } = {}): Promise<ChatReply> {
     for (const [k, p] of this.pending) if (p.session === session) this.pending.delete(k);
     const id = randomBytes(16).toString('hex');
     const digest = createHash('sha256').update(json({ chainId: this.c.net.chainId, vault: this.w.vault, calls })).digest('hex');
     const view = { id, digest, summary, calls, expiresAt: Math.min(this.now() + PENDING_TTL_MS, o.until ?? Infinity) };
-    const { resolve, expect } = o;
-    const recheck = resolve && expect ? async () => expect(await resolve()) : undefined;
-    this.pending.set(id, { ...view, session, recheck, seen: recheck && expect!(calls), until: o.until });
+    this.pending.set(id, { ...view, session, inputs: o.inputs, until: o.until });
     return { intent, reply: `${summary} This is an on-chain change by the owner: confirm to sign it.`, pending: JSON.parse(json(view)) };
   }
 
@@ -205,18 +205,9 @@ export class Chat {
     if (digest.length !== p.digest.length || !timingSafeEqual(Buffer.from(digest), Buffer.from(p.digest))) throw new CodedError('action_mismatch');
     this.pending.delete(id); // single use, whatever happens next
     if (p.expiresAt <= this.now()) throw new CodedError('expired');
-    if (p.recheck && (await p.recheck()) !== p.seen) throw new CodedError('action_changed'); // preview again
+    if (p.inputs && (await p.inputs.read()) !== p.inputs.seen) throw new CodedError('action_changed'); // preview again
     const txs: TxRecord[] = [];
-    for (const call of p.calls) {
-      let args = call.args;
-      if (call.fn === 'withdraw') { // the previewed amount is a maximum
-        const bal = await this.read<bigint>('balanceOf', [this.w.vault], call.args[0] as Address, erc20Abi);
-        const amount = bal < (call.args[2] as bigint) ? bal : (call.args[2] as bigint);
-        if (amount === 0n) continue;
-        args = [call.args[0], call.args[1], amount];
-      }
-      txs.push(await this.ownerSend(call.label, call.fn, args as unknown[], p.until));
-    }
+    for (const call of p.calls) txs.push(await this.ownerSend(call.label, call.fn, call.args, p.until)); // exactly as previewed
     this.desk.ledger.add({ kind: 'owner', reason: p.summary, txs: txs.map((t) => ({ label: t.label, hash: t.hash, link: t.link })) });
     return txs;
   }

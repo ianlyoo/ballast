@@ -51,14 +51,10 @@ function harness(settingsFile = join(mkdtempSync(join(tmpdir(), 'ballast-set-'))
   // the real Desk (only its settings and ledger are used here; nothing reads the chain)
   const desk = new Desk(c, { vault: W.vault, hskIsToken0: true }, null as never,
     new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-srv-')), 'l.jsonl')), store.load() ?? { ...DEFAULT_SETTINGS }, tx, store);
-  // the desk's mark, as far as a withdrawal preview reads it (the vault's holdings by token)
-  // (`afterSnapshot` lets a test change the vault between two reads)
-  let afterSnapshot: (() => void) | undefined;
-  desk.snapshot = async () => { const s = { tokenId: v.tokenId, state: { bal0: v.bal[W.hsk], bal1: v.bal[W.usd], position: v.position } }; afterSnapshot?.(); afterSnapshot = undefined; return s as any; };
   const parser = new SpyParser();
   let quote: FairQuote = replayQuote(0.08);
   const chat = new Chat(c, tx, desk, W, parser, async () => quote, () => now);
-  return { sends, desk, parser, chat, settingsFile, v, afterSnapshot: (f: () => void) => { afterSnapshot = f; }, setQuote: (q: FairQuote) => { quote = q; }, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
+  return { sends, desk, parser, chat, settingsFile, v, setQuote: (q: FairQuote) => { quote = q; }, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
 }
 
 type Res = { status: number; body: any; headers: Record<string, string | string[] | undefined> };
@@ -239,45 +235,51 @@ describe('desk server: owner-signing boundary', () => {
     assert.deepEqual(h.sends.map((x) => [x.fn, x.args]), [['setPaused', [false]], ['resume', [4]]]);
   });
 
-  it('withdraw previews its destination and maximum amounts, and never sends more than previewed', async () => {
+  it('with a position open, withdraw previews pausing the agent and closing that position by its id, and sends exactly that', async () => {
     const a = await login();
     Object.assign(h.v, { tokenId: 7n, position: { amount0: 5n * 10n ** 18n, amount1: 300_000n, fees0: 10n ** 17n, fees1: 1_000n } });
     h.v.bal[W.hsk] = 10n ** 18n; h.v.bal[W.usd] = 2_000_000n;
-    const { pending } = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body;
-    const max = { hsk: 10n ** 18n + 5n * 10n ** 18n + 10n ** 17n, usd: 2_000_000n + 300_000n + 1_000n };
-    assert.deepEqual(pending.calls.map((c: any) => [c.fn, ...c.args.map(String)]),
-      [['ownerClose'], ['withdraw', W.hsk, W.owner, String(max.hsk)], ['withdraw', W.usd, W.owner, String(max.usd)]]);
-    // after the close the vault holds more HSK than previewed (more flow) and less USDT
-    h.v.bal[W.hsk] = max.hsk + 10n ** 18n; h.v.bal[W.usd] = max.usd - 5n;
+    const { pending, reply } = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body;
+    assert.deepEqual(pending.calls.map((c: any) => [c.fn, ...c.args.map(String)]), [['setPaused', 'true'], ['ownerClose', '7']]);
+    assert.match(reply, /position #7/);
     assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).status, 200);
-    assert.deepEqual(h.sends.map((x) => [x.fn, ...x.args.map(String)]),
-      [['ownerClose'], ['withdraw', W.hsk, W.owner, String(max.hsk)], ['withdraw', W.usd, W.owner, String(max.usd - 5n)]]);
+    assert.deepEqual(h.sends.map((x) => [x.fn, ...x.args.map(String)]), [['setPaused', 'true'], ['ownerClose', '7']]);
   });
 
-  it('a withdraw previewed with a position is refused once the position is gone (the call list changed)', async () => {
+  it('with no position, withdraw previews the exact idle balances and sends exactly them', async () => {
     const a = await login();
-    Object.assign(h.v, { tokenId: 7n, position: { amount0: 10n ** 18n, amount1: 1n, fees0: 0n, fees1: 0n } });
+    Object.assign(h.v, { paused: true });
+    h.v.bal[W.hsk] = 10n ** 18n; h.v.bal[W.usd] = 2_000_000n;
     const { pending } = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body;
-    Object.assign(h.v, { tokenId: 0n, position: null }); // the agent's exit closed it meanwhile
-    h.v.bal[W.hsk] = 10n ** 18n;
-    assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'action_changed');
+    const want = [['withdraw', W.hsk, W.owner, String(10n ** 18n)], ['withdraw', W.usd, W.owner, '2000000']];
+    assert.deepEqual(pending.calls.map((c: any) => [c.fn, ...c.args.map(String)]), want);
+    assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).status, 200);
+    assert.deepEqual(h.sends.map((x) => [x.fn, ...x.args.map(String)]), want);
+  });
+
+  it('any input a withdraw preview read that differs at the confirmation refuses it, and nothing is sent', async () => {
+    const a = await login();
+    const pos = (id: bigint) => Object.assign(h.v, { tokenId: id, position: id ? { amount0: 10n ** 18n, amount1: 1n, fees0: 0n, fees1: 0n } : null });
+    const refused = async (change: () => void) => {
+      const { pending } = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body;
+      change();
+      return (await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error;
+    };
+    pos(7n);
+    assert.equal(await refused(() => pos(8n)), 'action_changed', 'the close was previewed for #7; the vault now holds #8');
+    pos(7n);
+    assert.equal(await refused(() => pos(0n)), 'action_changed', 'the position closed meanwhile');
+    pos(0n); h.v.bal[W.hsk] = 10n ** 18n;
+    assert.equal(await refused(() => { h.v.bal[W.hsk] += 1n; }), 'action_changed', 'more arrived than the preview shows');
+    assert.equal(await refused(() => { h.v.bal[W.hsk] -= 2n; }), 'action_changed', 'less is there than the preview shows');
     assert.equal(h.sends.length, 0);
   });
 
-  it('a withdraw is checked against the state its own call list came from, and names the position it closes', async () => {
+  it('a band preview is refused if the band it was compared with changed (the summary says whether it loosens)', async () => {
     const a = await login();
-    const pos = (id: bigint) => Object.assign(h.v, { tokenId: id, position: id ? { amount0: 10n ** 18n, amount1: 1n, fees0: 0n, fees1: 0n } : null });
-    // the position disappears right after the read the preview's calls were built from, and stays gone
-    pos(7n);
-    h.afterSnapshot(() => pos(0n));
-    const p1 = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body.pending;
-    assert.deepEqual(p1.calls.map((c: any) => [c.fn, c.position]), [['ownerClose', '7'], ['withdraw', undefined], ['withdraw', undefined]]);
-    assert.equal((await post('/api/confirm', trusted(a), { id: p1.id, digest: p1.digest })).body.error, 'action_changed');
-    // a different position by the confirmation: the previewed close was for #7, not #8
-    pos(7n);
-    const p2 = (await post('/api/chat', trusted(a), { text: 'withdraw everything' })).body.pending;
-    pos(8n);
-    assert.equal((await post('/api/confirm', trusted(a), { id: p2.id, digest: p2.digest })).body.error, 'action_changed');
+    const { pending } = (await post('/api/chat', trusted(a), { text: 'Set my stop 8% below and 25% above' })).body;
+    h.setMandate({ stopLower: -30000 });
+    assert.equal((await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest })).body.error, 'action_changed');
     assert.equal(h.sends.length, 0);
   });
 
