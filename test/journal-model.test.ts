@@ -228,9 +228,11 @@ async function runSeed(seed: number, steps: number) {
     const t = tx as any;
     if (typeof t.stuck !== 'function') return;
     for (const st of await t.stuck()) {
-      auths.push({ from: st.from, to: st.from.toLowerCase(), data: '0x', value: 0n, nonce: st.nonce, op: `cancel ${st.from.slice(0, 8)}:${st.nonce}` });
+      const a: Auth = { from: st.from, to: st.from.toLowerCase(), data: '0x', value: 0n, nonce: st.nonce, op: `cancel ${st.from.slice(0, 8)}:${st.nonce}` }, n = signatures.length;
+      auths.push(a);
       if (!asIs && from(st.role).toLowerCase() !== st.from.toLowerCase()) { inUse[st.role] = KEYS[st.role].indexOf(keyOf(st.from)); tx = start(); }
-      await (tx as any).cancelStuck(st).catch((e: any) => { if (e?.code === 'tx:wrong_wallet') seen['cancel refused: wrong wallet'] = (seen['cancel refused: wrong wallet'] ?? 0) + 1; });
+      // a confirmation refused before any signature is spent: nothing may sign under it later
+      await (tx as any).cancelStuck(st).catch((e: any) => { if (signatures.length === n) a.used = true; if (e?.code === 'tx:wrong_wallet') seen['cancel refused: wrong wallet'] = (seen['cancel refused: wrong wallet'] ?? 0) + 1; });
     }
   };
   const outside = (k: Hex) => createWalletClient({ account: privateKeyToAccount(k), chain: CHAIN, transport: custom({ request: (a: any) => chain.request(a) }, { retryCount: 0 }) });
