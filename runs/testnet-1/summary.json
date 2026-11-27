@@ -1,0 +1,621 @@
+{
+ "network": "testnet",
+ "chainId": 133,
+ "vault": "0x23a3f7278f600f66f7a2239fdb69a5ad9e74c061",
+ "pool": "0x011B7B610734977d1EeB9af48aF1475e1C719C8f",
+ "vaultLink": "https://testnet-explorer.hskchain.net/address/0x23a3f7278f600f66f7a2239fdb69a5ad9e74c061",
+ "poolLink": "https://testnet-explorer.hskchain.net/address/0x011B7B610734977d1EeB9af48aF1475e1C719C8f",
+ "beforeStress": {
+  "fair": 0.07964,
+  "navUsd": 3208.003826976193,
+  "holdUsd": 3192.8,
+  "vsHoldPct": 0.47619102280734416,
+  "feesUsd": 5.540003338445084,
+  "stopped": false,
+  "idleHsk": 35295.84570046505,
+  "idleUsd": 91.307073,
+  "position": {
+   "tickLower": -302460,
+   "tickUpper": -300480
+  }
+ },
+ "end": {
+  "fair": 0.062119,
+  "navUsd": 2620.860993,
+  "holdUsd": 2842.38,
+  "vsHoldPct": -7.7934339180546,
+  "feesUsd": 5.149330416283723,
+  "stopped": true,
+  "idleHsk": 0,
+  "idleUsd": 2620.860993,
+  "position": null
+ },
+ "noStopUsd": 2526.6862672677844,
+ "txCount": 97,
+ "gasUsed": "22584642",
+ "ownerHskSpent": "0.038634949391759364",
+ "txs": [
+  {
+   "label": "gas for the agent key",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x9b52610ffb9a23d5c8c07daa37a597b4c7f056da8703aadb9ecf0450a6a8d2ce",
+   "gasUsed": "21000",
+   "role": "owner"
+  },
+  {
+   "label": "gas for the keeper key",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x51d6f717654ec7c19edecd293b353e41d6ed9c1ec5a4f1ec58161f63ee98c918",
+   "gasUsed": "21000",
+   "role": "owner"
+  },
+  {
+   "label": "gas for the taker key",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xc6bacceb95883784e4f123e90b3cb4ee63b8c04168e3ae94693d29d3cb5da5ee",
+   "gasUsed": "21000",
+   "role": "owner"
+  },
+  {
+   "label": "gas for the lp key",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xd87d2a69f5747d4a4353715f802c2c91f0a8e981c5a689923ba13685155862f1",
+   "gasUsed": "21000",
+   "role": "owner"
+  },
+  {
+   "label": "deploy dHSK (demo HSK, 18 dp)",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xfcdba90c53dd6548599edd04798b2067b87d5b8edeb6f64272c27b6b46ffe5ad",
+   "gasUsed": "558490",
+   "role": "owner"
+  },
+  {
+   "label": "deploy dUSDT (demo USDT, 6 dp)",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x94c9877dd5a7748d6b41ed01533e90e05e701f905e39ba933aea392346c686fa",
+   "gasUsed": "558514",
+   "role": "owner"
+  },
+  {
+   "label": "open HSKSwap pool dHSK/dUSDT 0.3% (stale price)",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xa2c79e7b284dd68259ee73180e5ef50adedf0a14222273483412eecfa9893ea6",
+   "gasUsed": "4613637",
+   "role": "owner"
+  },
+  {
+   "label": "raise pool TWAP memory (observations)",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x24c7a1ec1cdd2d2ed1619fe6157c08479473b74424ae94626e849e5b6578f4b7",
+   "gasUsed": "2230466",
+   "role": "owner"
+  },
+  {
+   "label": "mint dHSK to the background LP",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xe8aabb63ca4dac83a4ff8235516787a5cf66d79af8e64fc3cc68001327153b3a",
+   "gasUsed": "68501",
+   "role": "owner"
+  },
+  {
+   "label": "mint dUSDT to the background LP",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x0219a3c3d89e0094fa370eb94be00bf7c012bc9ba5806f6b585e65b160a76a70",
+   "gasUsed": "68453",
+   "role": "owner"
+  },
+  {
+   "label": "mint dHSK to the taker",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x42f6bd056350a8f24d52b10c7c559c8fd8be2e09a29f1d665e9fad5a1a63767e",
+   "gasUsed": "51389",
+   "role": "owner"
+  },
+  {
+   "label": "mint dUSDT to the taker",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xe08aac72e447e0aeca2b0f297afdd9639d28a7f12ebfbc5bae09d209bccf8151",
+   "gasUsed": "51353",
+   "role": "owner"
+  },
+  {
+   "label": "mint dHSK to the owner",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x86a13909419cca675e148de6cc4b0d843709ad8f18bf966ab2bcecc114a809d5",
+   "gasUsed": "51401",
+   "role": "owner"
+  },
+  {
+   "label": "mint dUSDT to the owner",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x9022ad2a4ad7cc056b8da328897af7649a8038ac5f05f156cf81042620cc312b",
+   "gasUsed": "51341",
+   "role": "owner"
+  },
+  {
+   "label": "LP approves the position manager",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xdb4755e931f1cd4d91269dc0f37bd60656d390ceef4729041c201d20acd5fc79",
+   "gasUsed": "46700",
+   "role": "lp"
+  },
+  {
+   "label": "taker approves the router",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x127b5cc9935128d1154c38ca4994a836660e4b1afa2393c0a60fcdbc6deb7ce1",
+   "gasUsed": "46700",
+   "role": "taker"
+  },
+  {
+   "label": "LP approves the position manager",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xae43fea03941044af418bb40d4223fd2a411c7f624818e727077429725635945",
+   "gasUsed": "46700",
+   "role": "lp"
+  },
+  {
+   "label": "taker approves the router",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xf912f49158a4483934b66589b63d015895ad48308205c559e9e800331d50340b",
+   "gasUsed": "46700",
+   "role": "taker"
+  },
+  {
+   "label": "background LP: ±30% around the stale price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xe2717791067df2f6c158eb641589afd8271099f7fb5662b77b4356b72f3b6924",
+   "gasUsed": "569376",
+   "role": "lp"
+  },
+  {
+   "label": "deploy BallastVault (owner = this key)",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xcccdfd316c8399f870f868f88e3b97d88fe6ec3aa52898404726848a965759db",
+   "gasUsed": "3101338",
+   "role": "owner"
+  },
+  {
+   "label": "owner deposits dHSK into the vault",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x4fa008d42907ad9d0de2eb54e946f47c59ec2b7cb8af61ddd59319dd474a4e65",
+   "gasUsed": "46859",
+   "role": "owner"
+  },
+  {
+   "label": "owner deposits dUSDT into the vault",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x68ca852531727bbc910757bf3f538dfb8b74429189d95e002999d55eda3e9eca",
+   "gasUsed": "46799",
+   "role": "owner"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x3ba26dfd9584f3a95cc2109281bc0ae34d2b2714568ccb839cda560e9edd372f",
+   "gasUsed": "126523",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xbf1b18da79870cdd07d370f8e372d1d4876713fb46c194d6badf901bf9cbea16",
+   "gasUsed": "126782",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xe94442d2909c42ba74f50e84024ece08037d32de1de54fd790fabf4876551819",
+   "gasUsed": "108439",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xc73a8f5668d967e4d5da0504d28ddbaf540893e7842b27b48c1bcc118a60eafb",
+   "gasUsed": "109682",
+   "role": "taker"
+  },
+  {
+   "label": "arbitrage swap + quote liquidity",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xb14697ab908482fc45d210b9bb783653fff661615d096cc9e1d0166e854ac7a7",
+   "gasUsed": "628740",
+   "role": "agent"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x04d60ef7e7d8a97762c11825aa9ea5e1cf5aadb5e14b277713639a96734d3a28",
+   "gasUsed": "108777",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x3f206118234313467cb5d4acb8bfad75476ce81b627c47a4d62ff6e087dcb72c",
+   "gasUsed": "109397",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xca13dc5053d11f2777788218cf46b8a25835ff652123ad81af90fb65f2833377",
+   "gasUsed": "109658",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xb70d3092fea5a51ddc77c937ea2921b49f130477fa26c1faeb3443238a537f73",
+   "gasUsed": "109397",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x08c4b3eab62ac157257ebe96379d196940f0473db8898af7d9354075a50a82f1",
+   "gasUsed": "109658",
+   "role": "taker"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xf07377e055bcadf209f992151204c1338958a29ca36ca5c7010e85b855017a5a",
+   "gasUsed": "138657",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xbb1f6f727f31681ab7026395ad661754bd5df8a63ac3a2ecc945c374341d5458",
+   "gasUsed": "109441",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x0f1b6a4b0631518dd14626212006ce07f4dee06f2186f076a13df3dbbeca385b",
+   "gasUsed": "109726",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x22901729d0560e3392247a192db31dcb043a1a6ef35297fc89018f9cb4bb7047",
+   "gasUsed": "108465",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x70c9dea1b74257c3238c01242e772b3ef33eca2f8ddc19584e53eff9fc0a3643",
+   "gasUsed": "109716",
+   "role": "taker"
+  },
+  {
+   "label": "close + quote liquidity",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x782b2a5ebec11b86e2fbd202128cb9f8e701f031a5cc200b6f5f3b7dbf65312c",
+   "gasUsed": "646986",
+   "role": "agent"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x1c6de8cd1ea75db836fb2d685f9a907c5c8e8664ffdb057fdb3427fe1f43a8d2",
+   "gasUsed": "108801",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xe4f0ce43ac18505ebe7b7b3e0a297d2d16848616d7afa157d97206214b02d95a",
+   "gasUsed": "109391",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x901e5c14e9cfa13ecd6e2e25ff187aaed8c119e99a1bda6c3ae4739f8653d591",
+   "gasUsed": "108714",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xa6b42317fa780d05b31827636aec74e83a1729069fbba275073400a107ada0a5",
+   "gasUsed": "109367",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xe33a86880f4adc4c2da1f676106aea0c5dd287c711527146c756ca2cd9df1891",
+   "gasUsed": "108714",
+   "role": "taker"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x190c226a7ad6872b426d21275944c168d5ff5ee33bbd110ca6b7dc312ffc6cfa",
+   "gasUsed": "108803",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xdd71a13fa767272995b6850e4a7e1c5a782559e3d0c19d622e53f7d70c0c3de7",
+   "gasUsed": "109363",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x9076dd96f934938109254c647cd450f413d172cc89ad911b78000a0632b50daf",
+   "gasUsed": "109688",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x302496ab7d35dced9848f7d25eea2e5582deed867da0cddbe5ffa5a50914b45e",
+   "gasUsed": "109423",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x887da3e7b88d170b60d3b33d51dfc6fb57bfbc9ee0b5ff108142893b450765a5",
+   "gasUsed": "109688",
+   "role": "taker"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x4db6afec3c00e49ba62c942eb76686ccf617587ce372d32de7bc8a3f06c705cc",
+   "gasUsed": "108807",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x4d9f8f446549fa92a89b4296cb0426891043b549d5e96196c791c9171d7e99ab",
+   "gasUsed": "109353",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xa17268fec8ea10a6a1ce008b96442b4ee968fd7fc851c3ede9e32e3fd61438a4",
+   "gasUsed": "109702",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xe7e4db01b94477792d6586b4b719b4aca0bd50db541ad59271a8ccff365867f9",
+   "gasUsed": "108423",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xec32ad99db5298e69177b161f4fe85427700f15938ec6d5406ed0fadb819ae90",
+   "gasUsed": "109696",
+   "role": "taker"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xe666e6ae98ae596dda3cc3269442355795a53d73ab6674bdcec537164a48686b",
+   "gasUsed": "108786",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x58c0ea3453a9ac34250e167ae57737cf0313a54fc3a57a868f2adb732dc9a93e",
+   "gasUsed": "109395",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x30a8de65bbc286f2c3d7de7ce2f52123117552c2a1eacb44e79af8a185c84abe",
+   "gasUsed": "109726",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x3790c4ca7bce16cf402e08dfe597a9bcac1dc4626af5de03b41653f33af9c1b5",
+   "gasUsed": "109407",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xb4ec4265fac1f8be5df9db2e1485d3e5c7adae1fa9d0b7e2c0e84ebb8c81a9d2",
+   "gasUsed": "109716",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xd2ad75819a6063a2b3b51b00850b83de896ee7030cd55cc11501a8396b3bf0ca",
+   "gasUsed": "108423",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x5eed02d2026646da7613ce16c4d098e0f5bb9c3a1735d5c8e01672b84bfd5f92",
+   "gasUsed": "109696",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xd9aba8f0150f47eaf824be94ee6d6eea0921de20a9a65de5cde7490c46a52f5f",
+   "gasUsed": "108423",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x145f1c71b4e47664880b2efb7db9cb040d44d56f949315e5368c2da179a1decb",
+   "gasUsed": "109696",
+   "role": "taker"
+  },
+  {
+   "label": "close + arbitrage swap + quote liquidity",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x350d8c73a29a595e44c4138ef897fc773c578e7bf733c6f86196d271ed4ca958",
+   "gasUsed": "710349",
+   "role": "agent"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xffb45bcc4b03aadbe6752e57081c1bd4b826c4e9899a72d67795d769dedb0902",
+   "gasUsed": "108769",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x1bc3335f975f6fb187c2cc0903e2eeb8f7df86aa25a38dea575937511e224ce9",
+   "gasUsed": "109427",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x35ee4f61f4604406f033359b24cd6f377fb78667ff6ff6cd282a35c2cb393cc7",
+   "gasUsed": "109709",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x72368f19476a5f875edded6517333aeb352de53365d8d15d87b3959d9c549c00",
+   "gasUsed": "109383",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xb9055b14bce7d1f62a1f736eb6677cfcdbfa1e01a4fb570a1880e7fe97ced1fc",
+   "gasUsed": "109709",
+   "role": "taker"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xaa7e5b18a4f2931513c466f9eb6c023aed15b32496cf196ac10fdcd4874ac16c",
+   "gasUsed": "108781",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x145da3cb2f1457c522d8ba3ad8ef7981f5228b47ef659b2bae5f23248dab8c9f",
+   "gasUsed": "109369",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x2d84c9a68449d5bdb441ccd63183955805b50db004685f3ec66414f991f3702f",
+   "gasUsed": "109711",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xeb51f79ce3417057ed92482e3043497e92646d2dda36b33a881146e79bc58fce",
+   "gasUsed": "109369",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x38f31162b320ff31dba7cf0be779f95efe63db229d635cf1c96c66d2c230ada2",
+   "gasUsed": "109691",
+   "role": "taker"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x62aebdc7a8f832906bb3f0f3871cca51ed78142e709627c8fcc1e286a35bf460",
+   "gasUsed": "107825",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x17ec4991035639d6bbfbd53d1d61e03ea595c7e4c3cce466af6858afc30b3313",
+   "gasUsed": "109393",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xd70a5c8d53e96b489408fcac92b3cf03c469bfb4a3bb5e0f1212ca56064f5abc",
+   "gasUsed": "108765",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xe42e867c21fe290ad344feb952a7d5232c9dbd916a42ef1c96ba4758b7c0f84b",
+   "gasUsed": "109419",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xafbc1176f6df74b30825f15737c5c6c0df2883c4a7d47e81459cb4b191ad4a33",
+   "gasUsed": "109725",
+   "role": "taker"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x9e7a55f1b2e6ed793069cde6d8d0bbab8a7de0cd4efd1af98c24b820edc5c573",
+   "gasUsed": "108799",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xa9a6291ec064d08e8b95500320ff3792b08319120529c3223bafdf1a5f61316f",
+   "gasUsed": "109383",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x64f95de4374675175a6d79c9ba11e7e6da0a6f2a0ff3fe74d03960e3f9cc2eeb",
+   "gasUsed": "109739",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x49b3fc0c217dd31a9ef2184eaa6f7bbedfbe388a811a7ae82643555a6bf6b2b4",
+   "gasUsed": "108439",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xf2259f523e4d56fefac7f72dfc745a864f5f559bcdcb1865999e8171c2bb3a0d",
+   "gasUsed": "109723",
+   "role": "taker"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xf2ab86259122afa0afa0584959dfdf9575503a0844390c1cd3276fb1539a0cf7",
+   "gasUsed": "108799",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x6f46e22747aa0064872cbd8ec1523e198077badee6d660735264465a71602d6f",
+   "gasUsed": "109411",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 1: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xbfe4170ae6993ebaac6f6e8d9d3d4a45b8ccd89325ba5ee0378f8611dc66aee9",
+   "gasUsed": "109739",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: buy",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x6f87071a298d61ce5016f0ac549e2a38efdb1a0274a087caa910f8578a124231",
+   "gasUsed": "109367",
+   "role": "taker"
+  },
+  {
+   "label": "market: two-way flow 2: sell",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xd60ddf081c0b5238049bc94963a21d3c409ec4f1b72781c48df7034007e1b3b9",
+   "gasUsed": "109739",
+   "role": "taker"
+  },
+  {
+   "label": "owner: setMandate (new stop band)",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x659351c574ea70d13cae813a5d5dd2020b6a8382e2e1f5d0f4ac6afcf9086b99",
+   "gasUsed": "40593",
+   "role": "owner"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xac8273a5ca2577a04d399faae9a512e5b54c3439bb24f35413cc0018f41d6bf7",
+   "gasUsed": "108785",
+   "role": "taker"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x1de300e31a3addc42d5f0bcd52ef1f5c50b35b56542234f725ae8e6a9e81fc91",
+   "gasUsed": "108797",
+   "role": "taker"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x00d06e1014f4ea0192e3b7fb9929f68b0025874877e80111b348db9316ac5147",
+   "gasUsed": "138704",
+   "role": "taker"
+  },
+  {
+   "label": "keeper: stopOut (anyone may call)",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xbce2cce7f68b0be46b4162ed49cb689a97dbda3bf068741ef2388debb13d2553",
+   "gasUsed": "414904",
+   "role": "keeper"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x605031a9d32667c0e0c3be4a2faff89e761a157e287b45850e0e4875e42dca58",
+   "gasUsed": "108772",
+   "role": "taker"
+  },
+  {
+   "label": "keeper: stopOut (anyone may call)",
+   "link": "https://testnet-explorer.hskchain.net/tx/0xd1fb59f25f5de8668b3c59dfa66d4e80cef3ab2f742bdec9c33bc64ac831f5d3",
+   "gasUsed": "143340",
+   "role": "keeper"
+  },
+  {
+   "label": "market: arbitrageurs move the pool to the exchange price",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x99c35a6e16038bde4a8ebff071e5e6fef1478b3620ac16d21c850bdd70203c47",
+   "gasUsed": "108781",
+   "role": "taker"
+  },
+  {
+   "label": "keeper: stopOut (anyone may call)",
+   "link": "https://testnet-explorer.hskchain.net/tx/0x9d38e5bf9cdcaf445d514361c98fee5b7e6564a00f26d65f62ec47219e088914",
+   "gasUsed": "139472",
+   "role": "keeper"
+  }
+ ]
+}
