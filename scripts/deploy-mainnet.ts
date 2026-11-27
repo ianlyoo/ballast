@@ -5,7 +5,7 @@
 // DRY_RUN=1 prints the gas and HSK the deployment needs at today's gas price, and sends nothing.
 //   BALLAST_NETWORK=mainnet DRY_RUN=1 OWNER_ADDRESS=0x... npx tsx scripts/deploy-mainnet.ts
 import { writeFileSync } from 'node:fs';
-import { formatEther, formatGwei, parseUnits, encodeDeployData, keccak256, stringToHex, type Address } from 'viem';
+import { formatEther, formatGwei, getAddress, parseUnits, encodeDeployData, keccak256, stringToHex, type Address } from 'viem';
 import { poolAbi, vaultArtifact } from '../src/abi.js';
 import { MAINNET_WHSK_USDT, networkFromEnv, addressLink } from '../src/config.js';
 import { LiveFeed } from '../src/market.js';
@@ -34,8 +34,10 @@ const limits = {
   minInterval: 300, twapWindow: 300, maxSpotTwapGap: 150, maxSwapMove: 300, maxWidthTicks: 4000,
 };
 const mandate = mandateFor(w, fair, limits);
-const owner = (process.env.OWNER_ADDRESS as Address | undefined) ?? (await c.account('owner')).address;
-const agent = (process.env.AGENT_ADDRESS as Address | undefined) ?? (await c.account('agent')).address;
+// validated and in checksum form, so one address is one argument however it was spelled (and the intent below
+// hashes exactly as before for every input already in that form, as a key's own address is)
+const owner = getAddress(process.env.OWNER_ADDRESS ?? (await c.account('owner')).address);
+const agent = getAddress(process.env.AGENT_ADDRESS ?? (await c.account('agent')).address);
 const art = vaultArtifact();
 const args = [pool, net.positionManager, net.router, !hskIsToken0, agent, mandate] as const;
 console.log(`HSKSwap WHSK/USDT ${pool} · fair ${fair} USDT/HSK (exchanges) · stop band ticks ${mandate.stopLower}..${mandate.stopUpper}`);

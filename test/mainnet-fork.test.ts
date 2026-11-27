@@ -44,6 +44,9 @@ describe('mainnet fork: Ballast on the real HSKSwap WHSK/USDT pool', () => {
   it('a second deploy run on the same journal: the same parameters recover that vault; others are refused, naming it', async () => {
     const owner = await addrOf(c, 'owner'), nonce = await c.pub.getTransactionCount({ address: owner });
     assert.match(deploy(), new RegExp(`vault ${vault}`), 'the same request: the same vault');
+    const agent = await addrOf(c, 'agent');
+    assert.ok(agent !== agent.toLowerCase());
+    assert.match(deploy({ AGENT_ADDRESS: agent.toLowerCase() }), new RegExp(`vault ${vault}`), 'the same agent, spelled in lowercase: the same vault');
     const other = (() => { try { deploy({ AGENT_ADDRESS: owner }); return 'succeeded'; } catch (e: any) { return String(e.stderr); } })();
     assert.match(other, /deploy:exists/);
     assert.ok(other.includes(vault), 'the refusal names the vault already deployed');
