@@ -47,3 +47,5 @@
 2026-11-27T08:19:47.426Z block 30710225 exch 0.07976 pool 0.07943 gap 41 bps -> NONE: pool is 41 bps below exchanges, inside fee 30 + buffer 20 bps
 2026-11-27T08:24:48.944Z block 30710376 exch 0.08001 pool 0.07943 gap 72 bps -> OPPORTUNITY: gap 72 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.400 USDT at the exchange price, against gas 0.0033 USDT
 2026-11-27T08:29:50.445Z block 30710527 exch 0.07996500000000001 pool 0.07943 gap 67 bps -> OPPORTUNITY: gap 67 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.344 USDT at the exchange price, against gas 0.0033 USDT
+2026-11-27T08:34:51.929Z block 30710677 exch 0.07961499999999999 pool 0.07943 gap 23 bps -> NONE: pool is 23 bps below exchanges, inside fee 30 + buffer 20 bps
+2026-11-27T08:39:53.670Z block 30710828 exch 0.079035 pool 0.07943 gap -50 bps -> NONE: pool is 50 bps above exchanges, inside fee 30 + buffer 20 bps
