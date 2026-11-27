@@ -1,11 +1,12 @@
 // Ballast desk server: runs the agent loop against the live HSK price and serves the chat + dashboard.
 // It loads the world (vault, pool, tokens) from a demo run and binds to 127.0.0.1 only: it holds the
 // testnet owner key so the owner can confirm on-chain changes from the chat (a real deployment would ask
-// the owner's own wallet to sign instead).
+// the owner's own wallet to sign instead). Requests are checked in server/app.ts; to sign in, open the
+// one-time link the server writes to .ballast/login-url (mode 0600; the console prints only the path).
 //   company secret feed token-hsk-testnet-deployer mac-mini-gemini-api-free -- \
 //     env BALLAST_NETWORK=testnet STDIN_SECRETS=seed,gemini INTENT_MODEL=gemini WORLD=runs/testnet-2 npx tsx server/index.ts
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Chat } from '../src/chat.js';
@@ -17,6 +18,7 @@ import { LiveFeed, ReplayFeed, type FairFeed } from '../src/market.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
 import { Tx, type World } from '../src/setup.js';
 import { clients } from '../src/wallet.js';
+import { chatApi, createApp } from './app.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const worldDir = process.env.WORLD ?? 'runs/testnet-2';
@@ -35,7 +37,6 @@ const chat = new Chat(c, tx, desk, w, await parserFromEnv());
 
 let fair = w.startFair;
 let last: Snapshot | null = null;
-let pending: { id: number; summary: string } | null = null;
 let busy = false; // one on-chain actor at a time: the loop and the chat never send concurrently
 
 async function exclusive<T>(f: () => Promise<T>): Promise<T> {
@@ -65,7 +66,7 @@ const usdRange = (lo: number, hi: number) => {
   return w.hskIsToken0 ? [p(lo), p(hi)] : [1 / p(hi), 1 / p(lo)];
 };
 
-async function state() {
+async function state(session: string) {
   last = await desk.snapshot(fair, feed.sigma1m());
   const s = last.state;
   const m = s.mandate as Mandate;
@@ -82,45 +83,23 @@ async function state() {
     stopBand: { lo: stopLo, hi: stopHi },
     stopped: s.stopped, paused: s.paused, settings: desk.settings, chatModel: chat.parser.model,
     mandate: { minIntervalSec: m.minInterval, twapWindowSec: m.twapWindow, maxSpotTwapGapTicks: m.maxSpotTwapGap, maxSwapMoveTicks: m.maxSwapMove },
-    pending,
+    pending: chat.pendingFor(session),
     log: ledger.all().slice(-60).reverse(),
   };
 }
 
-async function body(req: IncomingMessage): Promise<any> {
-  let b = '';
-  for await (const ch of req) { b += ch; if (b.length > 10_000) throw new Error('body too large'); }
-  return b ? JSON.parse(b) : {};
-}
+const port = Number(process.env.PORT ?? 8787);
+const home = process.env.BALLAST_HOME ?? '.ballast';
+const loginFile = join(home, 'login-url');
+mkdirSync(home, { recursive: true, mode: 0o700 });
+const app = createApp(chatApi(chat, { state, fair: () => fair, exclusive }), {
+  port,
+  page: () => readFileSync(join(here, 'public', 'index.html'), 'utf8'),
+  onLoginLink: (url) => { writeFileSync(loginFile, url + '\n', { mode: 0o600 }); chmodSync(loginFile, 0o600); },
+});
 
-function send(res: ServerResponse, code: number, data: unknown, type = 'application/json') {
-  res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' });
-  res.end(type === 'application/json' ? JSON.stringify(data, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)) : (data as string));
-}
-
-createServer(async (req, res) => {
-  try {
-    if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) return send(res, 200, readFileSync(join(here, 'public', 'index.html'), 'utf8'), 'text/html; charset=utf-8');
-    if (req.method === 'GET' && req.url === '/api/state') return send(res, 200, await state());
-    if (req.method === 'POST' && req.url === '/api/chat') {
-      const { text } = await body(req);
-      if (typeof text !== 'string' || !text.trim()) return send(res, 400, { error: 'text required' });
-      const r = await exclusive(() => chat.handle(text.slice(0, 500), fair));
-      pending = r.pending ?? null;
-      return send(res, 200, r);
-    }
-    if (req.method === 'POST' && req.url === '/api/confirm') {
-      const { id } = await body(req);
-      const txs = await exclusive(() => chat.confirm(Number(id)));
-      pending = null;
-      return send(res, 200, { txs: txs.map((t) => ({ label: t.label, link: t.link })) });
-    }
-    if (req.method === 'POST' && req.url === '/api/cancel') { pending = null; return send(res, 200, { ok: true }); }
-    send(res, 404, { error: 'not found' });
-  } catch (e) {
-    send(res, 500, { error: (e as Error).message.slice(0, 300) });
-  }
-}).listen(Number(process.env.PORT ?? 8787), '127.0.0.1', () => {
-  console.log(`Ballast desk on ${net.name}: http://127.0.0.1:${process.env.PORT ?? 8787}  vault ${w.vault}`);
+createServer(app.handler).listen(port, '127.0.0.1', () => {
+  console.log(`Ballast desk on ${net.name}: http://127.0.0.1:${port}  vault ${w.vault}`);
+  console.log(`sign in with the one-time link in ${loginFile} (a new link is written after each use)`);
   if (process.env.NO_LOOP !== '1') loop();
 });

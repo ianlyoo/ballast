@@ -4,3 +4,4 @@ cache/
 .env
 *.local.json
 runs/fork-*/
+.ballast/

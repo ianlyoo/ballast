@@ -1,38 +1,46 @@
 // The conversational desk. Words become a typed intent (intent.ts: a language model, or rules); the desk checks it against the
 // mandate and either applies it (off-chain settings) or prepares an on-chain change that waits for the
 // owner's explicit confirmation (stop band, pause, withdraw).
+// Chat is the only store of pending on-chain actions. Each one belongs to the session that previewed it, has
+// a random id and a digest of the exact action, expires, and runs at most once; cancel removes that exact id.
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Address } from 'viem';
 import { erc20Abi, vaultArtifact } from './abi.js';
 import type { Desk } from './desk.js';
+import { CodedError } from './errors.js';
 import type { Intent, IntentParser } from './intent.js';
 import type { Mandate } from './policy.js';
 import { tickForUsdPrice } from './policy.js';
 import type { Tx, TxRecord, World } from './setup.js';
 import type { Clients } from './wallet.js';
 
-export interface Pending { id: number; summary: string; run: () => Promise<TxRecord[]> }
-export interface ChatReply { reply: string; intent: Intent; pending?: { id: number; summary: string }; parsedBy?: string }
+export interface PendingView { id: string; digest: string; summary: string; expiresAt: number }
+interface PendingAction extends PendingView { session: string; run: () => Promise<TxRecord[]> }
+export interface ChatReply { reply: string; intent: Intent; pending?: PendingView; parsedBy?: string }
+
+export const PENDING_TTL_MS = 5 * 60_000;
+const json = (x: unknown) => JSON.stringify(x, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
 
 const pct = (x: number) => `${x >= 0 ? '+' : ''}${x.toFixed(2)}%`;
 
 export class Chat {
-  private pending: Pending | null = null;
-  private seq = 0;
+  private pending = new Map<string, PendingAction>();
   private V = vaultArtifact().abi;
-  constructor(private c: Clients, private tx: Tx, private desk: Desk, private w: World, public parser: IntentParser) {}
+  constructor(private c: Clients, private tx: Tx, private desk: Desk, private w: World, public parser: IntentParser,
+    private now: () => number = Date.now) {}
 
   private ownerSend(label: string, functionName: string, args: unknown[]) {
     return this.tx.send('owner', label, { address: this.w.vault, abi: this.V, functionName, args });
   }
 
-  async handle(text: string, fair: number): Promise<ChatReply> {
+  async handle(session: string, text: string, fair: number): Promise<ChatReply> {
     const parsed = await this.parser.parseChat(text);
-    const r = await this.respond(parsed.intent, fair);
+    const r = await this.respond(session, parsed.intent, fair);
     this.desk.ledger.add({ kind: 'chat', reason: `user: ${text}`, facts: { intent: parsed.intent, parsedBy: parsed.by, parseNote: parsed.note, reply: r.reply, pending: r.pending?.summary } });
     return { ...r, parsedBy: parsed.by };
   }
 
-  private async respond(intent: Intent, fair: number): Promise<ChatReply> {
+  private async respond(session: string, intent: Intent, fair: number): Promise<ChatReply> {
     const s = this.desk.settings;
     switch (intent.kind) {
       case 'settings': {
@@ -52,15 +60,15 @@ export class Chat {
         const next = { ...m, stopLower: Math.min(a, b), stopUpper: Math.max(a, b) };
         const looser = next.stopLower < m.stopLower || next.stopUpper > m.stopUpper;
         const summary = `Set the on-chain stop band to ${lo.toFixed(5)}–${hi.toFixed(5)} USDT/HSK (−${intent.lowerPct}% / +${intent.upperPct}% from ${fair.toFixed(5)})${looser ? ' — this LOOSENS the stop' : ''}.`;
-        return this.ask(intent, summary, async () => [await this.ownerSend('owner: setMandate (new stop band)', 'setMandate', [next])]);
+        return this.ask(session, intent, summary, { kind: 'setMandate', params: next }, async () => [await this.ownerSend('owner: setMandate (new stop band)', 'setMandate', [next])]);
       }
-      case 'pause': return this.ask(intent, 'Pause the agent on chain (it can do nothing until you resume; the keeper stop still works).', async () => [await this.ownerSend('owner: pause', 'setPaused', [true])]);
-      case 'resume': return this.ask(intent, 'Resume the agent on chain.', async () => {
+      case 'pause': return this.ask(session, intent, 'Pause the agent on chain (it can do nothing until you resume; the keeper stop still works).', { kind: 'setPaused', params: true }, async () => [await this.ownerSend('owner: pause', 'setPaused', [true])]);
+      case 'resume': return this.ask(session, intent, 'Resume the agent on chain.', { kind: 'resume', params: null }, async () => {
         const out = [await this.ownerSend('owner: unpause', 'setPaused', [false])];
         if (await this.c.pub.readContract({ address: this.w.vault, abi: this.V, functionName: 'stopped' })) out.push(await this.ownerSend('owner: resume after stop-out', 'resume', []));
         return out;
       });
-      case 'withdraw': return this.ask(intent, 'Close the position and send every token in the vault to your address.', async () => {
+      case 'withdraw': return this.ask(session, intent, 'Close the position and send every token in the vault to your address.', { kind: 'withdrawAll', params: this.w.owner }, async () => {
         const out = [await this.ownerSend('owner: close position', 'ownerClose', [])];
         for (const t of [this.w.hsk, this.w.usd] as Address[]) {
           const bal = (await this.c.pub.readContract({ address: t, abi: erc20Abi, functionName: 'balanceOf', args: [this.w.vault] })) as bigint;
@@ -95,14 +103,35 @@ export class Chat {
     }
   }
 
-  private ask(intent: Intent, summary: string, run: () => Promise<TxRecord[]>): ChatReply {
-    this.pending = { id: ++this.seq, summary, run };
-    return { intent, reply: `${summary} This is an on-chain change by the owner: confirm to sign it.`, pending: { id: this.seq, summary } };
+  /// A new preview replaces the session's earlier one, so a session has at most one action waiting.
+  private ask(session: string, intent: Intent, summary: string, action: { kind: string; params: unknown }, run: () => Promise<TxRecord[]>): ChatReply {
+    for (const [k, p] of this.pending) if (p.session === session) this.pending.delete(k);
+    const id = randomBytes(16).toString('hex');
+    const digest = createHash('sha256').update(json({ chainId: this.c.net.chainId, vault: this.w.vault, ...action })).digest('hex');
+    const view = { id, digest, summary, expiresAt: this.now() + PENDING_TTL_MS };
+    this.pending.set(id, { ...view, session, run });
+    return { intent, reply: `${summary} This is an on-chain change by the owner: confirm to sign it.`, pending: view };
   }
 
-  async confirm(id: number): Promise<TxRecord[]> {
-    if (!this.pending || this.pending.id !== id) throw new Error('nothing to confirm (or it was replaced)');
-    const p = this.pending; this.pending = null;
+  pendingFor(session: string): PendingView | null {
+    for (const p of this.pending.values()) if (p.session === session && p.expiresAt > this.now()) return { id: p.id, digest: p.digest, summary: p.summary, expiresAt: p.expiresAt };
+    return null;
+  }
+
+  /// Another session's id is answered exactly like an unknown one.
+  cancel(session: string, id: string): void {
+    const p = this.pending.get(id);
+    if (!p || p.session !== session) throw new CodedError('no_pending');
+    this.pending.delete(id);
+    this.desk.ledger.add({ kind: 'chat', reason: `owner cancelled: ${p.summary}` });
+  }
+
+  async confirm(session: string, id: string, digest: string): Promise<TxRecord[]> {
+    const p = this.pending.get(id);
+    if (!p || p.session !== session) throw new CodedError('no_pending');
+    if (digest.length !== p.digest.length || !timingSafeEqual(Buffer.from(digest), Buffer.from(p.digest))) throw new CodedError('action_mismatch');
+    this.pending.delete(id); // single use, whatever happens next
+    if (p.expiresAt <= this.now()) throw new CodedError('expired');
     const txs = await p.run();
     this.desk.ledger.add({ kind: 'owner', reason: p.summary, txs: txs.map((t) => ({ label: t.label, hash: t.hash, link: t.link })) });
     return txs;

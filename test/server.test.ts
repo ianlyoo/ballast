@@ -1,0 +1,176 @@
+// The owner-signing boundary, end to end over HTTP: the real server app and the real Chat, with a stub signer
+// that records every send. No chain is needed. Untrusted requests must be refused before Chat parses them
+// and before the signer is reached; a confirmation must name the exact action previewed in the same session.
+import assert from 'node:assert/strict';
+import { createServer, request, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import { chatApi, createApp } from '../server/app.js';
+import { Chat, PENDING_TTL_MS } from '../src/chat.js';
+import type { Desk } from '../src/desk.js';
+import { RulesParser, type Parsed } from '../src/intent.js';
+import { Ledger } from '../src/ledger.js';
+import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
+import type { Tx, World } from '../src/setup.js';
+import type { Clients } from '../src/wallet.js';
+
+const W = {
+  vault: '0x00000000000000000000000000000000000000a1', pool: '0x00000000000000000000000000000000000000b2',
+  hsk: '0x00000000000000000000000000000000000000c3', usd: '0x00000000000000000000000000000000000000d4',
+  owner: '0x00000000000000000000000000000000000000e5', hskIsToken0: true, dec0: 18, dec1: 6,
+} as unknown as World;
+
+class SpyParser extends RulesParser {
+  calls = 0;
+  override async parseChat(text: string): Promise<Parsed> { this.calls++; return super.parseChat(text); }
+}
+
+type Send = { role: string; fn: string; args: readonly unknown[] };
+
+function harness() {
+  const sends: Send[] = [];
+  let mandate: Mandate = { maxAmount0: 10n ** 24n, maxAmount1: 10n ** 12n, maxSwapIn0: 10n ** 24n, maxSwapIn1: 10n ** 12n, minWidth: 120, maxWidth: 2000,
+    maxSpotTwapGap: 400, maxSwapMove: 800, stopLower: -27000, stopUpper: -24000, minInterval: 60, twapWindow: 60 };
+  let now = Date.now();
+  const c = { net: { chainId: 133 }, pub: { readContract: async ({ functionName }: { functionName: string }) =>
+    (functionName === 'getMandate' ? mandate : functionName === 'stopped' ? false : 0n) } } as unknown as Clients;
+  const tx = { send: async (role: string, label: string, call: { functionName: string; args?: readonly unknown[] }) => {
+    sends.push({ role, fn: call.functionName, args: call.args ?? [] });
+    return { label, hash: `0x${String(sends.length).padStart(64, '0')}`, link: 'stub', gasUsed: 0n, gasWei: 0n, role };
+  } } as unknown as Tx;
+  const desk = { settings: { ...DEFAULT_SETTINGS }, ledger: new Ledger(join(mkdtempSync(join(tmpdir(), 'ballast-srv-')), 'l.jsonl')) } as unknown as Desk;
+  const parser = new SpyParser();
+  const chat = new Chat(c, tx, desk, W, parser, () => now);
+  return { sends, desk, parser, chat, setMandate: (m: Partial<Mandate>) => { mandate = { ...mandate, ...m }; }, advance: (ms: number) => { now += ms; } };
+}
+
+type Res = { status: number; body: any; headers: Record<string, string | string[] | undefined> };
+
+describe('desk server: owner-signing boundary', () => {
+  let server: Server, port = 0, host = '';
+  let h: ReturnType<typeof harness>;
+  let loginUrl = '';
+
+  function call(method: string, path: string, o: { headers?: Record<string, string>; body?: string } = {}): Promise<Res> {
+    return new Promise((resolve, reject) => {
+      const r = request({ host: '127.0.0.1', port, method, path, headers: { host, ...o.headers } }, (res) => {
+        let b = '';
+        res.on('data', (d) => (b += d));
+        res.on('end', () => { let j: unknown = b; try { j = JSON.parse(b); } catch { /* not json */ } resolve({ status: res.statusCode ?? 0, body: j, headers: res.headers }); });
+      });
+      r.on('error', reject);
+      r.end(o.body);
+    });
+  }
+  async function login(): Promise<{ cookie: string; csrf: string }> {
+    const u = new URL(loginUrl);
+    const r = await call('GET', u.pathname + u.search);
+    assert.equal(r.status, 303);
+    const set = String(r.headers['set-cookie']);
+    assert.match(set, /HttpOnly/); assert.match(set, /SameSite=Strict/);
+    const cookie = set.split(';')[0];
+    const s = await call('GET', '/api/session', { headers: { cookie } });
+    assert.equal(s.status, 200);
+    return { cookie, csrf: s.body.csrf };
+  }
+  const trusted = (a: { cookie: string; csrf: string }) => ({ cookie: a.cookie, origin: `http://${host}`, 'content-type': 'application/json', 'x-csrf-token': a.csrf });
+  const post = (path: string, headers: Record<string, string>, data: unknown) => call('POST', path, { headers, body: JSON.stringify(data) });
+
+  before(async () => {
+    server = createServer();
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    port = (server.address() as AddressInfo).port; host = `127.0.0.1:${port}`;
+  });
+  beforeEach(() => {
+    h = harness();
+    server.removeAllListeners('request');
+    const app = createApp(chatApi(h.chat, { state: async (sid) => ({ pending: h.chat.pendingFor(sid) }), fair: () => 0.08, exclusive: (f) => f() }),
+      { port, page: () => '<html></html>', onLoginLink: (u) => { loginUrl = u; } });
+    server.on('request', app.handler);
+  });
+  after(() => new Promise<void>((r) => server.close(() => r())));
+
+  it('refuses every untrusted write before chat or the signer', async () => {
+    const a = await login();
+    const ok = trusted(a);
+    const cases: [string, Record<string, string>, number, string][] = [
+      ['no session cookie', { ...ok, cookie: '' }, 401, 'no_session'],
+      ['unknown session', { ...ok, cookie: 'ballast_sid=forged' }, 401, 'no_session'],
+      ['foreign Host (DNS rebinding)', { ...ok, host: `evil.example:${port}` }, 421, 'bad_host'],
+      ['foreign Origin', { ...ok, origin: 'http://evil.example' }, 403, 'bad_origin'],
+      ['no Origin', { cookie: ok.cookie, 'content-type': ok['content-type'], 'x-csrf-token': ok['x-csrf-token'] }, 403, 'bad_origin'],
+      ['Origin on another port', { ...ok, origin: `http://127.0.0.1:${port + 1}` }, 403, 'bad_origin'],
+      ['form content type', { ...ok, 'content-type': 'text/plain' }, 415, 'json_only'],
+      ['no CSRF token', { cookie: ok.cookie, origin: ok.origin, 'content-type': ok['content-type'] }, 403, 'bad_csrf'],
+      ['wrong CSRF token', { ...ok, 'x-csrf-token': 'x'.repeat(a.csrf.length) }, 403, 'bad_csrf'],
+    ];
+    for (const [name, headers, status, code] of cases) {
+      for (const [path, data] of [['/api/chat', { text: 'Pause' }], ['/api/confirm', { id: 'a', digest: 'b' }], ['/api/cancel', { id: 'a' }]] as const) {
+        const r = await post(path, headers, data);
+        assert.equal(r.status, status, `${name} ${path}`);
+        assert.deepEqual(r.body, { error: code }, `${name} ${path}`);
+      }
+    }
+    assert.equal(h.parser.calls, 0, 'chat never parsed an untrusted request');
+    assert.equal(h.sends.length, 0, 'the signer was never reached');
+    assert.equal(h.desk.ledger.all().length, 0);
+    assert.equal((await call('GET', '/api/state')).status, 401, 'state needs a session');
+    assert.equal((await call('GET', '/api/state', { headers: { host: `evil.example:${port}`, cookie: a.cookie } })).status, 421);
+  });
+
+  it('the login link works once and only with its exact token', async () => {
+    const used = new URL(loginUrl);
+    await login();
+    assert.equal((await call('GET', used.pathname + used.search)).status, 403, 'a used link is refused');
+    assert.equal((await call('GET', '/login?t=' + 'A'.repeat(43))).status, 403);
+    assert.notEqual(loginUrl, used.href, 'a fresh link was issued');
+  });
+
+  it('a trusted session changes settings and previews an action without signing', async () => {
+    const a = await login();
+    const r = await post('/api/chat', trusted(a), { text: 'Use 40% of the funds' });
+    assert.equal(r.status, 200);
+    assert.equal(h.desk.settings.sizePct, 40);
+    const p = await post('/api/chat', trusted(a), { text: 'Pause' });
+    assert.match(p.body.pending.id, /^[0-9a-f]{32}$/);
+    assert.match(p.body.pending.digest, /^[0-9a-f]{64}$/);
+    assert.equal(h.sends.length, 0, 'a preview signs nothing');
+  });
+
+  it('a confirmation is bound to its session and its exact action, and runs once', async () => {
+    const a = await login(), b = await login();
+    const { pending } = (await post('/api/chat', trusted(a), { text: 'Pause' })).body;
+    const other = await post('/api/confirm', trusted(b), { id: pending.id, digest: pending.digest });
+    assert.deepEqual([other.status, other.body], [409, { error: 'no_pending' }], 'another session cannot confirm it');
+    const wrong = await post('/api/confirm', trusted(a), { id: pending.id, digest: '0'.repeat(64) });
+    assert.deepEqual([wrong.status, wrong.body], [409, { error: 'action_mismatch' }]);
+    assert.equal(h.sends.length, 0);
+    const okc = await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest });
+    assert.equal(okc.status, 200);
+    assert.deepEqual(h.sends, [{ role: 'owner', fn: 'setPaused', args: [true] }]);
+    const again = await post('/api/confirm', trusted(a), { id: pending.id, digest: pending.digest });
+    assert.deepEqual([again.status, again.body], [409, { error: 'no_pending' }], 'single use');
+    assert.equal(h.sends.length, 1);
+  });
+
+  it('a new preview replaces the old one, and an expired one is refused', async () => {
+    const a = await login();
+    const first = (await post('/api/chat', trusted(a), { text: 'Set my stop 8% below and 25% above' })).body.pending;
+    const second = (await post('/api/chat', trusted(a), { text: 'Set my stop 5% below and 20% above' })).body.pending;
+    assert.notEqual(first.digest, second.digest, 'the digest names the exact band');
+    assert.equal((await post('/api/confirm', trusted(a), { id: first.id, digest: first.digest })).body.error, 'no_pending');
+    h.advance(PENDING_TTL_MS + 1);
+    assert.equal((await post('/api/confirm', trusted(a), { id: second.id, digest: second.digest })).body.error, 'expired');
+    assert.equal(h.sends.length, 0);
+  });
+
+  it('a server failure answers with a code, never upstream text', async () => {
+    const a = await login();
+    h.chat.parser.parseChat = async () => { throw new Error('upstream said: https://rpc.example/?apikey=SHOULD-NOT-LEAK'); };
+    const r = await post('/api/chat', trusted(a), { text: 'status' });
+    assert.deepEqual([r.status, r.body], [500, { error: 'internal' }]);
+  });
+});

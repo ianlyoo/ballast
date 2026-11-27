@@ -96,11 +96,11 @@ for (let i = 0; i < path.steps.length; i++) {
   if (s.chat) {
     for (const said of [s.chat].flat()) {
       console.log(`  owner says: "${said}"`);
-      const r = await chat.handle(said, s.price);
+      const r = await chat.handle('demo-owner', said, s.price);
       console.log(`  desk [parsed by ${r.parsedBy}]: ${r.reply}`);
-      if (r.pending) { await chat.confirm(r.pending.id); console.log('  owner confirmed; signed on chain'); }
+      if (r.pending) { await chat.confirm('demo-owner', r.pending.id, r.pending.digest); console.log('  owner confirmed; signed on chain'); }
     }
-    const st = await chat.handle('How am I doing against just holding?', s.price);
+    const st = await chat.handle('demo-owner', 'How am I doing against just holding?', s.price);
     console.log(`  desk [parsed by ${st.parsedBy}]: ${st.reply}`);
     // the vault, not the prompt, holds the limits: a range narrower than the mandate is refused on chain
     const spot = (await c.pub.readContract({ address: w.pool, abi: poolAbi, functionName: 'slot0' }))[1];

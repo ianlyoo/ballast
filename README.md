@@ -121,7 +121,7 @@ This gate found a real bug: with a price limit the router can spend less than it
   - a **synthetic** crash (−2% → −22%), with the agent online for the first two steps and offline after.
 
   `demo/path.json` labels each step.
-- **The demo server holds the testnet owner key** so the owner can confirm from chat. A real deployment has the owner's wallet sign. The server binds to 127.0.0.1.
+- **The demo server holds the testnet owner key** so the owner can confirm from chat. A real deployment has the owner's wallet sign. The server binds to 127.0.0.1 and trusts no request by default: a session exists only after the one-time link it writes to `.ballast/login-url` (mode 0600) is opened; every write must carry this listener's Host and Origin, a JSON body and the session's CSRF token; and a confirmation must name the exact action previewed in the same session (random id plus a digest of the call), once, within five minutes. `test/server.test.ts` sends each kind of untrusted request and asserts that neither the chat nor the signer is reached.
 - **Mainnet is not deployed.** What exists is:
   - a deploy script, tested on a fork of mainnet against the real WHSK/USDT pool (`test/mainnet-fork.test.ts`) and priced by a dry run;
   - the read‑only log above.
@@ -145,6 +145,7 @@ BALLAST_NETWORK=testnet npx tsx scripts/demo.ts
 
 # chat + dashboard on a deployed world, ticking against the live HSK price
 BALLAST_NETWORK=testnet WORLD=runs/testnet-2 npx tsx server/index.ts            # http://127.0.0.1:8787
+# then open the one-time sign-in link the server writes to .ballast/login-url
 
 # chat model: INTENT_MODEL=gemini with the key on stdin (STDIN_SECRETS=seed,gemini); answers are cached
 # by prompt hash in INTENT_CACHE (demo/intent-cache.json), so a recorded run replays exactly. INTENT_MODEL=rules = no model.

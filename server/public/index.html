@@ -90,8 +90,15 @@ function say(text, who, extra) {
   $('msgs').append(m); $('msgs').scrollTop = 1e9; return m;
 }
 
+// The session cookie is set by the one-time login link; writes also carry the session's CSRF token.
+let csrf = null;
+async function session() {
+  const r = await fetch('/api/session');
+  if (r.status === 401) { say('Not signed in. Open the one-time link the server wrote to .ballast/login-url on this machine.', 'bot'); return false; }
+  csrf = (await r.json()).csrf; return true;
+}
 async function post(url, data) {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf || '' }, body: JSON.stringify(data) });
   return r.json();
 }
 
@@ -104,11 +111,11 @@ async function ask(text) {
   if (r.pending) {
     const yes = el('button', {}, 'Confirm and sign'), no = el('button', { class: 'ghost' }, 'Cancel');
     const row = el('div', { class: 'confirm' }, yes, no); m.append(row);
-    yes.onclick = async () => { row.remove(); const c = await post('/api/confirm', { id: r.pending.id });
+    yes.onclick = async () => { row.remove(); const c = await post('/api/confirm', { id: r.pending.id, digest: r.pending.digest });
       if (c.error) return say('Error: ' + c.error, 'bot');
       const links = el('div'); for (const t of c.txs) links.append(el('div', {}, el('a', { href: t.link, target: '_blank' }, t.label + ' ↗')));
       say('Signed by the owner on chain.', 'bot', links); refresh(); };
-    no.onclick = async () => { row.remove(); await post('/api/cancel', {}); say('Cancelled. Nothing was sent.', 'bot'); };
+    no.onclick = async () => { row.remove(); const c = await post('/api/cancel', { id: r.pending.id }); say(c.error ? 'Error: ' + c.error : 'Cancelled. Nothing was sent.', 'bot'); };
   }
   refresh();
 }
@@ -153,7 +160,7 @@ async function refresh() {
   }
 }
 say('Hi — I quote your liquidity on HSKSwap, around the price HSK trades at on exchanges. Takers pay the 0.3% fee on every swap; a maker is paid its share on the flow it fills, and pays the fee only on its own trades. When the pool is further off the exchange price than fee + buffer, I make one bounded inventory trade; otherwise I wait. If the position falls behind holding by your limit, I pull out to USDT; if the price breaks your stop band, anyone can trigger the vault\'s stop. Ask how it is going, or change size, frequency, risk, loss limit or the stop.', 'bot');
-refresh(); setInterval(refresh, 5000);
+session().then((ok) => { if (ok) { refresh(); setInterval(refresh, 5000); } });
 </script>
 </body>
 </html>
