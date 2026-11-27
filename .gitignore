@@ -1,7 +1,6 @@
 node_modules/
 artifacts/
 cache/
-typechain-types/
 .env
 *.local.json
-runs/*/ledger.jsonl.tmp
+runs/fork-*/

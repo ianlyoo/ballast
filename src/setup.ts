@@ -78,7 +78,7 @@ export interface DemoOpts {
   owner: { hsk: bigint; usd: bigint }; // owner's deposit into the vault
   lp: { hsk: bigint; usd: bigint; widthPct: number }; // background liquidity around the stale price
   taker: { hsk: bigint; usd: bigint };
-  gasEach: bigint; // native HSK sent from the owner to each other role for gas
+  gas: Record<'agent' | 'keeper' | 'taker' | 'lp', bigint>; // native HSK the owner tops each role up to, for gas
   mandate: Omit<Parameters<typeof mandateFor>[2], never>;
 }
 
@@ -86,9 +86,9 @@ export async function deployDemo(c: Clients, tx: Tx, o: DemoOpts): Promise<World
   const net = c.net;
   const owner = (await c.account('owner')).address;
   const addr = Object.fromEntries(await Promise.all((['agent', 'keeper', 'taker', 'lp'] as Role[]).map(async (r) => [r, (await c.account(r)).address]))) as Record<string, Address>;
-  for (const r of ['agent', 'keeper', 'taker', 'lp']) {
+  for (const r of ['agent', 'keeper', 'taker', 'lp'] as const) {
     const bal = await c.pub.getBalance({ address: addr[r] });
-    if (bal < o.gasEach / 2n) await tx.pay('owner', `gas for the ${r} key`, addr[r], o.gasEach - bal);
+    if (bal < o.gas[r]) await tx.pay('owner', `gas for the ${r} key`, addr[r], o.gas[r] - bal);
   }
   const art = tokenArtifact();
   const hsk = (await tx.deploy('owner', 'deploy dHSK (demo HSK, 18 dp)', art, ['Demo HSK', 'dHSK', 18])).address;
@@ -101,7 +101,7 @@ export async function deployDemo(c: Clients, tx: Tx, o: DemoOpts): Promise<World
   const p01 = (usdPerHsk: number) => (hskIsToken0 ? usdPerHsk : 1 / usdPerHsk);
   await tx.send('owner', 'open HSKSwap pool dHSK/dUSDT 0.3% (stale price)', { address: net.positionManager, abi: npmAbi, functionName: 'createAndInitializePoolIfNecessary', args: [token0, token1, fee, sqrtPriceFromPrice(p01(stale), dec0, dec1)] });
   const pool = (await c.pub.readContract({ address: net.factory, abi: factoryAbi, functionName: 'getPool', args: [token0, token1, fee] })) as Address;
-  await tx.send('owner', 'raise pool TWAP memory (observations)', { address: pool, abi: poolAbi, functionName: 'increaseObservationCardinalityNext', args: [200] });
+  await tx.send('owner', 'raise pool TWAP memory (observations)', { address: pool, abi: poolAbi, functionName: 'increaseObservationCardinalityNext', args: [100] });
 
   const mint = (to: Address, t: Address, amt: bigint, who: string) => tx.send('owner', `mint ${who}`, { address: t, abi: erc20Abi, functionName: 'mint', args: [to, amt] });
   await mint(addr.lp, hsk, o.lp.hsk, 'dHSK to the background LP');
@@ -137,11 +137,13 @@ export async function deployDemo(c: Clients, tx: Tx, o: DemoOpts): Promise<World
 
 export const DEMO_DEFAULTS = (fair: number): DemoOpts => ({
   fair, staleBy: 0.05,
-  owner: { hsk: parseUnits('10000', 18), usd: parseUnits('800', 6) },
-  lp: { hsk: parseUnits('20000', 18), usd: parseUnits('1600', 6), widthPct: 30 },
-  taker: { hsk: parseUnits('200000', 18), usd: parseUnits('20000', 6) },
-  gasEach: parseUnits('0.005', 18),
-  mandate: { stopDownPct: 12, stopUpPct: 25, maxHsk: parseUnits('20000', 18), maxUsd: parseUnits('1600', 6), maxSwapHsk: parseUnits('8000', 18), maxSwapUsd: parseUnits('700', 6) },
+  owner: { hsk: parseUnits('20000', 18), usd: parseUnits('1600', 6) },
+  // background LP three times the vault, like a real pool that is much deeper than one vault
+  lp: { hsk: parseUnits('60000', 18), usd: parseUnits('4800', 6), widthPct: 30 },
+  taker: { hsk: parseUnits('600000', 18), usd: parseUnits('60000', 6) },
+  // measured on a fork run: a taker swap ~120k gas, an agent rebalance ~600k; at ~1 gwei
+  gas: { agent: parseUnits('0.008', 18), keeper: parseUnits('0.002', 18), taker: parseUnits('0.015', 18), lp: parseUnits('0.002', 18) },
+  mandate: { stopDownPct: 12, stopUpPct: 25, maxHsk: parseUnits('40000', 18), maxUsd: parseUnits('3200', 6), maxSwapHsk: parseUnits('20000', 18), maxSwapUsd: parseUnits('1600', 6) },
 });
 
 // ---------------------------------------------------------------- the market around the desk (demo takers)

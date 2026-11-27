@@ -4,10 +4,11 @@ import { erc20Abi, npmAbi, poolAbi, vaultArtifact } from './abi.js';
 import { txLink, type NetworkConfig } from './config.js';
 import { Ledger } from './ledger.js';
 import type { FairFeed } from './market.js';
-import { decide, type Action, type DeskState, type Mandate, type Settings } from './policy.js';
+import { decide, rangeFor, type Action, type DeskState, type Mandate, type Settings } from './policy.js';
 import { amountsForLiquidity, priceFromSqrt, sqrtPriceAtTick } from './v3math.js';
 import type { Clients } from './wallet.js';
 import type { Advisor } from './advisor.js';
+import type { Tx } from './setup.js';
 
 export interface DeskConfig {
   vault: Address;
@@ -19,7 +20,7 @@ export interface Snapshot { state: DeskState; navUsd: number; holdUsd: number; f
 
 export class Desk {
   private vaultAbi = vaultArtifact().abi;
-  constructor(private c: Clients, private cfg: DeskConfig, private feed: FairFeed, public ledger: Ledger, private advisor: Advisor, public settings: Settings) {}
+  constructor(private c: Clients, public cfg: DeskConfig, public feed: FairFeed, public ledger: Ledger, public advisor: Advisor, public settings: Settings, private tx: Tx) {}
 
   get net(): NetworkConfig { return this.c.net; }
 
@@ -60,7 +61,7 @@ export class Desk {
       // fees owed: simulate collect() as the vault (an eth_call, nothing is sent)
       const { result } = await this.c.pub.simulateContract({ address: npm, abi: npmAbi, functionName: 'collect', account: v,
         args: [{ tokenId, recipient: v, amount0Max: 2n ** 128n - 1n, amount1Max: 2n ** 128n - 1n }] });
-      position = { tickLower: pos[5], tickUpper: pos[6], amount0: a0, amount1: a1, fees0: result[0], fees1: result[1] };
+      position = { tickLower: pos[5], tickUpper: pos[6], amount0: a0, amount1: a1, fees0: result[0], fees1: result[1], liquidity: pos[7] };
     }
     // value everything in USDT at the exchange (fair) price
     const usd = (x0: bigint, x1: bigint) => {
@@ -92,7 +93,6 @@ export class Desk {
     if (action.kind === 'rebalance' && review.verdict === 'skip' && !action.swap) {
       action = { kind: 'hold', reason: `AI advisor skipped the re-quote: ${review.reason}`, facts: action.facts };
     } else if (action.kind === 'rebalance' && (review.verdict === 'widen' || review.verdict === 'tighten') && action.mint) {
-      const { rangeFor } = await import('./policy.js');
       const r = rangeFor(snap.state, this.settings, review.verdict === 'widen' ? 1.5 : 0.75);
       action.mint.tickLower = r.tickLower; action.mint.tickUpper = r.tickUpper;
       widthNote = ` AI advisor ${review.verdict}ed the range.`;
@@ -109,12 +109,9 @@ export class Desk {
     return { action, entry };
   }
 
-  async send(label: string, functionName: string, args: unknown[]): Promise<{ label: string; hash: Hex; link: string }> {
-    const w = await this.c.wallet('agent');
-    const hash = await w.writeContract({ address: this.cfg.vault, abi: this.vaultAbi, functionName, args } as any);
-    const rc = await this.c.pub.waitForTransactionReceipt({ hash });
-    if (rc.status !== 'success') throw new Error(`${label} reverted: ${hash}`);
-    return { label, hash, link: txLink(this.net, hash) };
+  async send(label: string, functionName: string, args: unknown[]) {
+    const r = await this.tx.send('agent', label, { address: this.cfg.vault, abi: this.vaultAbi, functionName, args });
+    return { label: r.label, hash: r.hash, link: r.link };
   }
 
   private async execute(a: Action, noteHash: Hex) {

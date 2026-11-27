@@ -36,7 +36,7 @@ export interface DeskState {
   spacing: number;
   feeBps: number; // pool fee in bps (30 for 0.3%)
   bal0: bigint; bal1: bigint; // idle in the vault
-  position: null | { tickLower: number; tickUpper: number; amount0: bigint; amount1: bigint; fees0: bigint; fees1: bigint };
+  position: null | { tickLower: number; tickUpper: number; amount0: bigint; amount1: bigint; fees0: bigint; fees1: bigint; liquidity?: bigint };
   lossVsHoldPct: number; // > 0 means behind holding the starting tokens
   mandate: Mandate;
   stopped: boolean; paused: boolean;

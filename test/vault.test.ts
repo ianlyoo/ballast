@@ -35,7 +35,7 @@ const usdPerHsk = async () => {
 };
 function desk(path: number[]) {
   return new Desk(c, { vault: w.vault, hskIsToken0: w.hskIsToken0, start: { amount0: BigInt(w.start.amount0), amount1: BigInt(w.start.amount1) } },
-    new ReplayFeed(path.map((price) => ({ price })), Array(30).fill(FAIR)), new Ledger('/tmp/ballast-test-ledger.jsonl'), new RulesAdvisor(), { ...DEFAULT_SETTINGS });
+    new ReplayFeed(path.map((price) => ({ price })), Array(30).fill(FAIR)), new Ledger('/tmp/ballast-test-ledger.jsonl'), new RulesAdvisor(), { ...DEFAULT_SETTINGS }, tx);
 }
 
 describe('BallastVault on an HSK testnet fork', () => {
@@ -145,13 +145,23 @@ describe('BallastVault on an HSK testnet fork', () => {
     assert.ok(sw.args.amountOut > 0n);
     void hskBefore;
     await reverts(sim('agent', 'logDecision', [`0x${'22'.repeat(32)}`]), 'IsStopped');
-    await reverts(sim('keeper', 'stopOut'), 'IsStopped');
+    await reverts(sim('keeper', 'stopOut'), 'NothingToSell'); // the sale already ran to its bound
+  });
+
+  it('staged unwind: once the TWAP follows the price lower, anyone may sell the rest within the bound', async () => {
+    const left = await read<bigint>(w.hsk, erc20Abi, 'balanceOf', [w.vault]);
+    await takerMoveTo(c, tx, w, FAIR * 0.8, 'crash further -20%');
+    await warp(c, 120);
+    const h = await (await c.wallet('keeper')).writeContract({ address: w.vault, abi: V, functionName: 'stopOut', args: [] } as any);
+    await c.pub.waitForTransactionReceipt({ hash: h });
+    const now = await read<bigint>(w.hsk, erc20Abi, 'balanceOf', [w.vault]);
+    assert.ok(left === 0n || now < left, `sold more: ${left} -> ${now}`);
   });
 
   it('stop-out still works when the spot has crashed past the sell limit (closes, sells nothing)', async () => {
     await (await c.wallet('owner')).writeContract({ address: w.vault, abi: V, functionName: 'resume', args: [] } as any);
-    // stop band is still below; the TWAP sits at -16%. Crash the spot to -35% in one go:
-    await takerMoveTo(c, tx, w, FAIR * 0.65, 'crash to -35%');
+    // the TWAP sits at -20%. Crash the spot to -40% in one go:
+    await takerMoveTo(c, tx, w, FAIR * 0.6, 'crash to -40%');
     await warp(c, 5);
     const h = await (await c.wallet('keeper')).writeContract({ address: w.vault, abi: V, functionName: 'stopOut', args: [] } as any);
     const rc = await c.pub.waitForTransactionReceipt({ hash: h });

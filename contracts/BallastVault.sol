@@ -91,6 +91,7 @@ contract BallastVault is ReentrancyGuard {
     error InsideStopBand(int24 twap);
     error BadMandate();
     error PositionOpen();
+    error NothingToSell();
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -207,13 +208,16 @@ contract BallastVault is ReentrancyGuard {
     // ------------------------------------------------------------------ anyone
 
     /// The trustless stop-loss: once the TWAP is outside the owner's stop band, anyone may close the
-    /// position and convert it to the base asset. The swap is bounded by maxSwapMove from the TWAP.
+    /// position and convert it to the base asset. Each sale is bounded by maxSwapMove from the TWAP, so on a
+    /// thin pool one call may sell only part; while the TWAP stays outside the band, anyone may call again
+    /// to sell the rest in stages. A call that would sell nothing more reverts.
     function stopOut() external nonReentrant {
-        if (stopped) revert IsStopped();
         Mandate memory m = mandate;
         int24 twap = twapTick();
         if (twap >= m.stopLower && twap <= m.stopUpper) revert InsideStopBand(twap);
-        _exit(twap);
+        bool wasStopped = stopped;
+        uint256 sold = _exit(twap);
+        if (wasStopped && sold == 0) revert NothingToSell();
         emit StoppedOut(msg.sender, twap, true, bytes32(0));
     }
 
@@ -294,7 +298,7 @@ contract BallastVault is ReentrancyGuard {
         emit PositionClosed(id, p0, p1, f0, f1);
     }
 
-    function _exit(int24 twap) internal {
+    function _exit(int24 twap) internal returns (uint256 sold) {
         _closePosition();
         Mandate memory m = mandate;
         // sell everything that is not the base asset, but never further than maxSwapMove past the TWAP
@@ -306,7 +310,10 @@ contract BallastVault is ReentrancyGuard {
         (uint160 spotSqrt,,,,,,) = pool.slot0();
         uint160 limitSqrt = TickMath.getSqrtPriceAtTick(_clampTick(limit));
         bool room = zeroForOne ? limitSqrt < spotSqrt : limitSqrt > spotSqrt;
-        if (amountIn > 0 && room) _swap(zeroForOne, amountIn, limit, 0);
+        if (amountIn > 0 && room) {
+            _swap(zeroForOne, amountIn, limit, 0);
+            sold = amountIn - IERC20(zeroForOne ? token0 : token1).balanceOf(address(this));
+        }
         stopped = true;
     }
 

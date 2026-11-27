@@ -23,8 +23,11 @@ export type Intent =
 export interface Advisor {
   model: string;
   review(a: Action, s: DeskState, settings: Settings): Promise<Review>;
-  parseChat(text: string): Promise<Intent>;
+  /** `by` names what parsed it: the model, or `rules` (with the model's failure in `note` when it fell back). */
+  parseChat(text: string): Promise<Parsed>;
 }
+
+export interface Parsed { intent: Intent; by: string; note?: string }
 
 const fmt = (o: unknown) => JSON.stringify(o, (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
 
@@ -36,9 +39,10 @@ export function parseChatRules(text: string): Intent {
   if (/\b(pause|stop trading|halt|kill)\b/.test(t)) return { kind: 'pause' };
   if (/\b(resume|unpause|start again|restart)\b/.test(t)) return { kind: 'resume' };
   if (/\bwithdraw\b/.test(t)) return { kind: 'withdraw' };
-  if (/stop[- ]?(band|loss)/.test(t) && /%/.test(t)) {
+  if (/\bstop/.test(t) && /%/.test(t)) {
     const all = [...t.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((m) => Number(m[1]));
-    if (all.length) return { kind: 'stopBand', lowerPct: all[0], upperPct: all[1] ?? all[0] };
+    const below = num(/(\d+(?:\.\d+)?)\s*%\s*(?:below|under|down)/), above = num(/(\d+(?:\.\d+)?)\s*%\s*(?:above|over|up)/);
+    if (all.length) return { kind: 'stopBand', lowerPct: below ?? all[0], upperPct: above ?? all[1] ?? all[0] };
   }
   const changes: Extract<Intent, { kind: 'settings' }>['changes'] = {};
   const size = num(/(?:size|use|deploy|allocate)[^\d]{0,20}(\d+(?:\.\d+)?)\s*%/); if (size !== undefined) changes.sizePct = size;
@@ -60,7 +64,7 @@ export function parseChatRules(text: string): Intent {
 export class RulesAdvisor implements Advisor {
   model = 'rules';
   async review(): Promise<Review> { return { verdict: 'approve', reason: 'rules mode: the deterministic policy stands', model: this.model }; }
-  async parseChat(text: string) { return parseChatRules(text); }
+  async parseChat(text: string): Promise<Parsed> { return { intent: parseChatRules(text), by: 'rules' }; }
 }
 
 // ---------------------------------------------------------------- Gemini (free tier)
@@ -74,6 +78,7 @@ const CHAT_SYSTEM = `Turn a user's message to their liquidity-desk agent into on
 {"kind":"settings","changes":{"sizePct"?:0-100,"intervalSec"?:seconds,"risk"?:"low"|"medium"|"high","lossLimitPct"?:number}}
 {"kind":"stopBand","lowerPct":number,"upperPct":number}  (percent below/above the current price where the vault must stop out)
 {"kind":"pause"} {"kind":"resume"} {"kind":"status"} {"kind":"explain"} {"kind":"withdraw"} {"kind":"assets","pair":"XXX/YYY"} {"kind":"unknown"}
+"status" = any question about positions, value, profit/PnL, fees or performance (e.g. "how am I doing against holding?"). "explain" = only "why did you ..." questions about the agent's last decision.
 "risk": low = wide range, high = tight range. "trade every 2 minutes" -> intervalSec 120. Reply with the JSON only.`;
 
 export class GeminiAdvisor implements Advisor {
@@ -92,7 +97,7 @@ export class GeminiAdvisor implements Advisor {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: user }] }],
-        generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 400, thinkingConfig: { thinkingBudget: 0 } },
+        generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 800, ...(this.model.startsWith('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}) },
       }),
     });
     if (!r.ok) throw new Error(`gemini ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -117,17 +122,21 @@ export class GeminiAdvisor implements Advisor {
     }
   }
 
-  async parseChat(text: string): Promise<Intent> {
+  async parseChat(text: string): Promise<Parsed> {
+    let note = 'model gave no intent';
     try {
       const j = JSON.parse(await this.ask(CHAT_SYSTEM, text));
-      if (j && typeof j.kind === 'string') return j as Intent;
-    } catch { /* fall back */ }
-    return parseChatRules(text);
+      if (j && typeof j.kind === 'string') return { intent: j as Intent, by: this.model };
+    } catch (e) { note = (e as Error).message.slice(0, 160); }
+    return { intent: parseChatRules(text), by: 'rules', note };
   }
 }
 
+/** The free-tier model the desk uses; gemini-2.5-flash was withdrawn for new keys (404 on 11/27). */
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 export async function advisorFromEnv(): Promise<Advisor> {
   if ((process.env.ADVISOR ?? 'rules') === 'gemini')
-    return new GeminiAdvisor(process.env.GEMINI_MODEL ?? 'gemini-2.5-flash', await secret('gemini'), process.env.ADVISOR_CACHE);
+    return new GeminiAdvisor(process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL, await secret('gemini'), process.env.ADVISOR_CACHE);
   return new RulesAdvisor();
 }
