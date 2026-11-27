@@ -210,7 +210,7 @@ export class Tx {
     if (!now) throw new CodedError('tx:not_stuck');
     const w = await this.c.wallet(s.role);
     if (w.account.address.toLowerCase() !== s.from.toLowerCase()) throw new CodedError('tx:wrong_wallet');
-    const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, to: s.from, value: 0n, nonce: s.nonce, gas: 21_000n,
+    const req = await w.prepareTransactionRequest({ account: w.account, chain: w.chain, chainId: this.c.net.chainId, to: s.from, value: 0n, nonce: s.nonce, gas: 21_000n,
       maxFeePerGas: s.maxFeePerGas, maxPriorityFeePerGas: s.maxPriorityFeePerGas } as any);
     const sentBlock = (await this.c.pub.getBlockNumber({ cacheTime: 0 })).toString();
     const raw = await this.sign(w.account, req);

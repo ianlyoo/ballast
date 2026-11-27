@@ -266,6 +266,30 @@ describe('recovery spends no fee and picks no wallet on its own; a stuck send is
     assert.deepEqual(j.pending(133).map((l) => l.hash), [OURS, cancel]);
     assert.deepEqual(await tx.stuck(), []);
   });
+  it('a cancellation is prepared with its chain named: a node that fills transactions is never asked, so the fee caps signed are those the owner confirmed', async () => {
+    const key = privateKeyToAccount(keccak256(toBytes('reconcile:fill')));
+    const j = new TxJournal();
+    j.add({ chainId: 133, hash: OURS, role: 'owner', label: 'setStopBand', nonce: 5, from: key.address, status: 'signed', raw: RAW, sentBlock: '10', notAfter: 1_000 });
+    const n = node({ head: 12n, receipts: {}, countAt: () => 5 });
+    const asked: string[] = [];
+    const filling = async ({ method }: any) => { // a node that implements eth_fillTransaction and prices the send its own way
+      asked.push(method);
+      if (method === 'eth_chainId') return '0x85';
+      if (method === 'eth_fillTransaction') return { raw: '0x', tx: { type: '0x2', chainId: '0x85', from: key.address, to: key.address, value: '0x0', input: '0x', nonce: '0x5', gas: '0x5208', maxFeePerGas: '0x3e7', maxPriorityFeePerGas: '0x3e7' } };
+      throw new Error(`unexpected ${method}`);
+    };
+    const wallet = createWalletClient({ account: key, chain: { id: 133, name: 'HashKey testnet', nativeCurrency: { name: 'HSK', symbol: 'HSK', decimals: 18 }, rpcUrls: { default: { http: ['http://node'] } } }, transport: custom({ request: filling }) });
+    let signed: Hex | undefined;
+    const pub = { ...n.c.pub, sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: Hex }) => { signed = serializedTransaction; return keccak256(signed); } };
+    const tx = new Tx({ net: { chainId: 133 }, pub, wallet: async () => wallet } as unknown as Clients, true, j, 5);
+    const [s] = await tx.stuck();
+    assert.equal(s.maxFeePerGas, 2n);
+    await tx.cancelStuck(s).catch(() => undefined);
+    assert.ok(signed, 'the cancellation was offered');
+    const t = parseTransaction(signed!);
+    assert.deepEqual([t.chainId, t.nonce, t.gas, t.maxFeePerGas, t.maxPriorityFeePerGas], [133, 5, 21_000n, 2n, 2n]);
+    assert.deepEqual(asked, [], 'nothing asked of the node to prepare it');
+  });
   it('a cancellation whose answer was lost (no answer, not a refusal) stays open: its same bytes are offered again, as the owner confirmed them', async () => {
     let lost = true;
     const { j, n, asked, tx } = setup({ offer: async () => { if (lost) { lost = false; throw new Error('socket hang up'); } return OURS; } });
