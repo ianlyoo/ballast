@@ -5,7 +5,7 @@ import { type NetworkConfig } from './config.js';
 import { Ledger, type Pnl } from './ledger.js';
 import { isFresh, MAX_QUOTE_AGE_S, utc, type FairFeed, type FairQuote } from './market.js';
 import { decide, type Action, type DeskState, type Mandate, type Settings } from './policy.js';
-import { priceFromSqrt } from './v3math.js';
+import { priceFromSqrt } from './ticks.js';
 import type { Clients } from './wallet.js';
 import { classify, CodedError } from './errors.js';
 import type { Tx } from './setup.js';

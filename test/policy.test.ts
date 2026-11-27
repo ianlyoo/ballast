@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseChatRules } from '../src/intent.js';
 import { DEFAULT_SETTINGS, decide, inRange, rangeFor, tickForUsdPrice, type DeskState } from '../src/policy.js';
-import { amountsForLiquidity, priceAtTick, sqrtPriceAtTick, tickAtPrice } from '../src/v3math.js';
+import { readdirSync, readFileSync } from 'node:fs';
+import { priceAtTick, tickAtPrice } from '../src/ticks.js';
 
 const base = (o: Partial<DeskState> = {}): DeskState => {
   const s = { hskIsToken0: false, dec0: 6, dec1: 18 };
@@ -19,21 +20,15 @@ const base = (o: Partial<DeskState> = {}): DeskState => {
 };
 
 describe('v3 math', () => {
-  it('tick <-> price round-trips and matches TickMath at the edges', () => {
-    assert.equal(sqrtPriceAtTick(0), 2n ** 96n);
-    assert.equal(sqrtPriceAtTick(-887272), 4295128739n);
+  it('tick <-> price round-trips', () => {
     for (const p of [0.07, 0.08, 12.5]) assert.ok(Math.abs(priceAtTick(tickAtPrice(p, 18, 6), 18, 6) / p - 1) < 1e-4);
   });
-  it('amounts for liquidity: all token0 below the range, all token1 above', () => {
-    const a = sqrtPriceAtTick(-60), b = sqrtPriceAtTick(60);
-    const [x0, y0] = amountsForLiquidity(sqrtPriceAtTick(-120), a, b, 10n ** 18n);
-    assert.ok(x0 > 0n && y0 === 0n);
-    const [x1, y1] = amountsForLiquidity(sqrtPriceAtTick(120), a, b, 10n ** 18n);
-    assert.ok(x1 === 0n && y1 > 0n);
+  it('no position math off chain: no TickMath or liquidity-amount port in the code a figure or decision runs on', () => {
+    for (const dir of ['src', 'scripts', 'server']) for (const f of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
+      const src = readFileSync(`${dir}/${f}`, 'utf8');
+      assert.doesNotMatch(src, /sqrtPriceAtTick|amountsForLiquidity|0xfffcb933bd6fad37aa2d162d1a594001/, `${dir}/${f}`);
+    }
   });
-});
-
-describe('policy', () => {
   it('no position: quotes a range around fair, inside the stop band and width limits', () => {
     const a = decide(base(), DEFAULT_SETTINGS);
     assert.equal(a.kind, 'rebalance');

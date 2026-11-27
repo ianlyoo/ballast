@@ -56,7 +56,13 @@ const decisions = [
 ].join('\n');
 
 // results
-const b = summary.beforeStress, e = summary.end, m = summary.noExitModel;
+const b = summary.beforeStress, e = summary.end;
+// A bound, from observed amounts only: a V3 position only gains HSK as the price falls, so the pre-crash vault
+// left in place is worth at most its pre-crash HSK and USDT held unchanged, at the final price, before any fees
+// earned during the fall (and with the pool at that price). No liquidity math.
+const preUsd = b.navUsd - summary.exposure.hskBeforeCrash * b.fair;
+const bound = summary.exposure.hskBeforeCrash * e.fair + preUsd;
+const vsBound = e.navUsd - bound;
 const results = [
   'At one exchange price each, net of the agent key\'s network fees (both benchmarks are defined under "Accounting"):',
   '',
@@ -66,7 +72,8 @@ const results = [
   `| after the crash | ${e.fair} | ${usd(e.navUsd)} | ${usd(e.principalUsd)} + ${usd(e.feesUsd)} | ${(e.gasUsd / e.fair).toFixed(6)} HSK | **${sgnUsd(e.vsHoldUsd)} (${pct(e.vsHoldPct)})** | ${sgnUsd(e.vsCapitalUsd)} |`,
   '',
   `**Observed:** the vault held ${summary.exposure.hskBeforeCrash.toLocaleString('en-US', { maximumFractionDigits: 1 })} mWHSK before the crash and ${summary.exposure.hskAtEnd.toLocaleString('en-US', { maximumFractionDigits: 1 })} at the final mark (${e.idleUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })} mUSDT). The exit did not undo the loss against holding; it ended the exposure that caused it.`,
-  ...(m ? ['', `**Model, not a measurement:** the same pre‑crash vault left alone would mark at ${usd(m.usd)} at ${e.fair}, ${sgnUsd(e.navUsd - m.usd)} from the final value, assuming: ${m.assumptions.join('; ')}.`] : []),
+  '',
+  `**Bound, not a measurement:** left in place through the fall, the pre‑crash vault would be worth **at most ${usd(bound)}** at ${e.fair} before fees earned on the way down: its ${summary.exposure.hskBeforeCrash.toLocaleString('en-US', { maximumFractionDigits: 1 })} mWHSK and ${preUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })} mUSDT held unchanged, at that price (a V3 position only adds HSK while the price falls). The observed final value, ${usd(e.navUsd)}, is ${usd(Math.abs(vsBound))} ${vsBound >= 0 ? 'higher' : 'lower'} than that bound.`,
 ].join('\n');
 
 // the same script on a fork of testnet, for comparison

@@ -10,7 +10,7 @@ import { txLink, type NetworkConfig } from './config.js';
 import { classify, CodedError, type Failure } from './errors.js';
 import { TxJournal, type JournalLine } from './journal.js';
 import type { Mandate } from './policy.js';
-import { alignTick, sqrtPriceAtTick, sqrtPriceFromPrice, tickAtPrice } from './v3math.js';
+import { alignTick, sqrtPriceFromPrice, tickAtPrice } from './ticks.js';
 import type { Clients, Role } from './wallet.js';
 
 export interface TxRecord { label: string; hash: Hex; link: string; gasUsed: bigint; gasWei: bigint; role: Role; error?: string }
@@ -312,4 +312,3 @@ export async function takerRoundTrip(c: Clients, tx: Tx, w: World, usd: bigint, 
   return [buy, sell];
 }
 
-export { sqrtPriceAtTick };

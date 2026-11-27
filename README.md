@@ -118,7 +118,7 @@ At one exchange price each, net of the agent key's network fees (both benchmarks
 
 **Observed:** the vault held 37,171.8 mWHSK before the crash and 0 at the final mark (2,780.64 mUSDT). The exit did not undo the loss against holding; it ended the exposure that caused it.
 
-**Model, not a measurement:** the same pre‑crash vault left alone would mark at $2,525.26 at 0.062119, +$255.38 from the final value, assuming: the pre-crash position and idle tokens are left untouched to the end; the pool ends at the final exchange price (no lag, no arbitrage gap); fees stop at their pre-crash amount: no fees are modelled while the price falls; principal from V3 liquidity math at that price, not from a replayed pool.
+**Bound, not a measurement:** left in place through the fall, the pre‑crash vault would be worth **at most $2,549.75** at 0.062119 before fees earned on the way down: its 37,171.8 mWHSK and 240.68 mUSDT held unchanged, at that price (a V3 position only adds HSK while the price falls). The observed final value, $2,780.64, is $230.89 higher than that bound.
 <!-- /fig:results -->
 
 A maker in a crash ends up holding more of the falling token, which is why "vs holding" turns negative; the desk shows that rather than hiding it. The pool and the counterparties are ours (see "What is staged"), so these figures show the mechanism, not a market result.
@@ -153,7 +153,7 @@ This gate found a real bug: with a price limit the router can spend less than it
 `scripts/mainnet-watch.ts` compares the real WHSK/USDT pool with the exchange price every five minutes. Each check records the exchange price, the pool's spot and TWAP, a QuoterV2 quote for 100 USDT each way at the same block, and the gas price. It **sends nothing**. It is a screen, not the desk: it shares only the desk's gap threshold (fee + buffer) and checks the edge at a fixed size after the gas of the direction it picked. The desk would also weigh its inventory, risk settings and mandate, so an OPPORTUNITY row does not show that the desk would trade.
 
 <!-- fig:watch -->
-38 checks from 2026-11-27T04:28Z to 2026-11-27T07:29Z (mainnet blocks 30703285–30708717). The pool sat 74 to 132 bps from the exchange price. **38** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **0** did not (NONE). No check so far has found the pool inside fee + buffer; none is shown. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
+50 checks from 2026-11-27T04:28Z to 2026-11-27T08:29Z (mainnet blocks 30703285–30710527). The pool sat 41 to 147 bps from the exchange price. **49** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **1** did not (NONE). The latest NONE: 2026-11-27T08:19Z, block 30710225: pool is 41 bps below exchanges, inside fee 30 + buffer 20 bps. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
 <!-- /fig:watch -->
 
 ## What is staged
@@ -225,7 +225,7 @@ The mainnet deploy, priced by the dry run on 2026-11-27 (mainnet block 30707529,
 | `src/chat.ts` | intents → validated settings, an on‑chain change waiting for the owner, or a report |
 | `src/keeper.ts` | anyone's stop‑out: simulate, then send only if it would succeed |
 | `src/setup.ts` | the demo world on real HSKSwap contracts; replayed flow; on‑chain refusal receipts |
-| `src/v3math.ts` | tick and liquidity math (bigint port of TickMath) |
+| `src/ticks.ts` | price ↔ tick conversions for planning a range (no position math: positions are valued by the position manager) |
 | `scripts/demo.ts` | the end‑to‑end run |
 | `scripts/keeper.ts` | the stop keeper as its own process |
 | `scripts/make-tape.ts`, `scripts/mainnet-watch.ts` | mainnet data: real swaps, and the read‑only opportunity screen |

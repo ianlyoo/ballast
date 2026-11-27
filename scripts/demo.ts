@@ -24,7 +24,6 @@ import { DEFAULT_SETTINGS } from '../src/policy.js';
 import { DEMO_DEFAULTS, Tx, deployDemo, takerMoveTo, takerReplay, type TxRecord, type World } from '../src/setup.js';
 import { SettingsStore } from '../src/settings.js';
 import { clients } from '../src/wallet.js';
-import { amountsForLiquidity, sqrtPriceAtTick, sqrtPriceFromPrice } from '../src/v3math.js';
 
 const net = networkFromEnv();
 const c = clients(net);
@@ -146,18 +145,6 @@ const view = (s: Snapshot) => {
   return { ...pnl, stopped: s.state.stopped, idleHsk: Number(hsk) / 1e18, idleUsd: Number(usd) / 1e6,
     position: s.state.position ? { tickLower: s.state.position.tickLower, tickUpper: s.state.position.tickUpper } : null };
 };
-// A MODEL, not a measurement: the same pre-crash vault (idle tokens + the same position) left alone, with no
-// exit, marked at the final exchange price. Its assumptions are written into the summary next to the figure.
-function noStopValue(s: Snapshot, usdPerHsk: number): number | null {
-  const p = s.state.position;
-  if (!p || p.liquidity === undefined) return null;
-  const sq = sqrtPriceFromPrice(w.hskIsToken0 ? usdPerHsk : 1 / usdPerHsk, w.dec0, w.dec1);
-  const [a0, a1] = amountsForLiquidity(sq, sqrtPriceAtTick(p.tickLower), sqrtPriceAtTick(p.tickUpper), p.liquidity);
-  const x0 = s.state.bal0 + a0 + p.fees0, x1 = s.state.bal1 + a1 + p.fees1;
-  const [h, u] = w.hskIsToken0 ? [x0, x1] : [x1, x0];
-  return (Number(h) / 1e18) * usdPerHsk + Number(u) / 1e6;
-}
-const noStop = beforeStress ? noStopValue(beforeStress, last) : null;
 // what was observed: HSK exposure (idle + position principal + owed fees) before the crash and at the final mark
 const hskHeld = (s: Snapshot) => {
   const p = s.state.position;
@@ -176,12 +163,6 @@ const summary = {
     spanHours: (Math.max(...closes) - Math.min(...closes)) / 3_600_000 },
   beforeStress: beforeStress && view(beforeStress), end: view(end),
   exposure: beforeStress && { hskBeforeCrash: hskHeld(beforeStress), hskAtEnd: hskHeld(end) },
-  noExitModel: noStop === null ? null : { usd: noStop, assumptions: [
-    'the pre-crash position and idle tokens are left untouched to the end',
-    'the pool ends at the final exchange price (no lag, no arbitrage gap)',
-    'fees stop at their pre-crash amount: no fees are modelled while the price falls',
-    'principal from V3 liquidity math at that price, not from a replayed pool',
-  ] },
   refusals: refusals.map((r) => ({ label: r.label, error: r.error, link: r.link })),
   txCount: tx.log.length, gasUsed: tx.gas, ownerHskSpent: formatEther(gas0 - gas1),
   txs: tx.log.map((r) => ({ label: r.label, link: r.link, gasUsed: r.gasUsed, role: r.role, ...(r.error ? { error: r.error } : {}) })),
@@ -193,7 +174,6 @@ if (beforeStress) console.log(`  before the crash, at ${beforeStress.fair}: valu
 console.log(`  vault now holds ${summary.end.idleHsk.toFixed(1)} mWHSK + ${summary.end.idleUsd.toFixed(2)} mUSDT${summary.end.position ? ' and a position' : ', no position'}; stopped=${end.state.stopped}`);
 console.log(`  after the crash, at ${end.fair}: value ${f(end.navUsd)}, fees ${f(end.feesUsd)}, gas ${(end.gasUsd / end.fair).toFixed(5)} HSK; vs holding ${f(end.vsHoldUsd)} (${end.vsHoldPct.toFixed(2)}%), vs net capital in ${f(end.vsCapitalUsd)}`);
 if (summary.exposure) console.log(`  observed: HSK held ${summary.exposure.hskBeforeCrash.toFixed(1)} before the crash, ${summary.exposure.hskAtEnd.toFixed(1)} at the final mark`);
-if (noStop !== null) console.log(`  model (not measured): the same position with no exit would mark at ${f(noStop)}, ${f(end.navUsd - noStop)} from the final value; assumptions in summary.json`);
 for (const r of refusals) console.log(`  refused on chain: ${r.label} ${r.link}`);
 console.log(`  ${tx.log.length} transactions, ${tx.gas} gas, ${formatEther(gas0 - gas1)} HSK spent by the owner key (incl. gas sent to the other roles)`);
 console.log(`  vault ${summary.vaultLink}\n  ledger ${runDir}/ledger.jsonl`);

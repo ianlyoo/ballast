@@ -1,6 +1,6 @@
 // The desk's decision rules. Pure and deterministic: same state and settings in, same action out.
 // No language model takes part in a decision; the model only turns chat into settings (intent.ts).
-import { alignTick, tickAtPrice } from './v3math.js';
+import { alignTick, tickAtPrice } from './ticks.js';
 
 export type Risk = 'low' | 'medium' | 'high';
 
