@@ -15,6 +15,7 @@ export interface Entry {
 /// Every figure at one exchange price taken at one time (`priceAt`), gas counted once (the agent key's own).
 export interface Pnl {
   fair: number; priceAt: number;
+  block?: number; // every chain read of this mark is at this block
   navUsd: number; // idle + position principal + uncollected fees
   principalUsd: number; feesUsd: number; // fees: collected so far + still owed
   startUsd: number; // the deposit, at the price when it was made

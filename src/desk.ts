@@ -1,11 +1,11 @@
 // One desk tick: read the vault and the market, decide (policy.ts, deterministic), execute, record.
-import { keccak256, toBytes, type Address, type Hex } from 'viem';
+import { decodeFunctionResult, encodeFunctionData, keccak256, toBytes, type Address, type Hex } from 'viem';
 import { erc20Abi, npmAbi, poolAbi, vaultArtifact } from './abi.js';
 import { type NetworkConfig } from './config.js';
 import { Ledger, type Pnl } from './ledger.js';
 import { utc, type FairFeed, type FairQuote } from './market.js';
 import { decide, type Action, type DeskState, type Mandate, type Settings } from './policy.js';
-import { amountsForLiquidity, priceFromSqrt, sqrtPriceAtTick } from './v3math.js';
+import { priceFromSqrt } from './v3math.js';
 import type { Clients } from './wallet.js';
 import { classify, CodedError } from './errors.js';
 import type { Tx } from './setup.js';
@@ -53,49 +53,56 @@ export class Desk {
 
   get net(): NetworkConfig { return this.c.net; }
 
-  private async read<T>(address: Address, abi: any, functionName: string, args: unknown[] = []): Promise<T> {
-    return (await this.c.pub.readContract({ address, abi, functionName, args })) as T;
-  }
-
   /// The agent key's network fees so far: every agent receipt in the transaction journal, once each
   /// (its decisions and the refused orders it was made to try; they cost gas too).
-  private gasWeiSpent(): bigint { return this.tx.journal.gasWei(this.c.net.chainId, ['agent']); }
+  private gasWeiSpent(atBlock: bigint): bigint { return this.tx.journal.gasWei(this.c.net.chainId, ['agent'], atBlock); }
 
+  /// Every chain read and simulation of one mark at one block, so a mark can never mix the state before and
+  /// after a transaction. The position is valued the way the position manager itself would pay it out: an
+  /// eth_call of multicall(decreaseLiquidity(all), collect(all)) as the vault. Principal is what the decrease
+  /// returns; owed fees are what collect returns beyond it. No off-chain liquidity math.
   async snapshot(fair: number, priceAt = Math.floor(Date.now() / 1000)): Promise<Snapshot> {
     const v = this.cfg.vault;
-    const [pool, npm, token0, token1, tokenId, stopped, paused, last] = await Promise.all([
-      this.read<Address>(v, this.vaultAbi, 'pool'), this.read<Address>(v, this.vaultAbi, 'positionManager'),
-      this.read<Address>(v, this.vaultAbi, 'token0'), this.read<Address>(v, this.vaultAbi, 'token1'),
-      this.read<bigint>(v, this.vaultAbi, 'tokenId'), this.read<boolean>(v, this.vaultAbi, 'stopped'),
-      this.read<boolean>(v, this.vaultAbi, 'paused'), this.read<bigint>(v, this.vaultAbi, 'lastRebalance'),
+    const blockNumber = await this.c.pub.getBlockNumber({ cacheTime: 0 }); // viem caches it for 4 s otherwise: a mark must see the latest block
+    const read = <T>(address: Address, abi: any, functionName: string, args: unknown[] = []) =>
+      this.c.pub.readContract({ address, abi, functionName, args, blockNumber }) as Promise<T>;
+    const [pool, npm, token0, token1, tokenId, stopped, paused, last, m] = await Promise.all([
+      read<Address>(v, this.vaultAbi, 'pool'), read<Address>(v, this.vaultAbi, 'positionManager'),
+      read<Address>(v, this.vaultAbi, 'token0'), read<Address>(v, this.vaultAbi, 'token1'),
+      read<bigint>(v, this.vaultAbi, 'tokenId'), read<boolean>(v, this.vaultAbi, 'stopped'),
+      read<boolean>(v, this.vaultAbi, 'paused'), read<bigint>(v, this.vaultAbi, 'lastRebalance'), read<any>(v, this.vaultAbi, 'getMandate'),
     ]);
-    const m = await this.read<any>(v, this.vaultAbi, 'getMandate');
     const mandate: Mandate = {
       maxAmount0: m.maxAmount0, maxAmount1: m.maxAmount1, maxSwapIn0: m.maxSwapIn0, maxSwapIn1: m.maxSwapIn1,
       minWidth: m.minWidth, maxWidth: m.maxWidth, maxSpotTwapGap: m.maxSpotTwapGap, maxSwapMove: m.maxSwapMove,
       stopLower: m.stopLower, stopUpper: m.stopUpper, minInterval: m.minInterval, twapWindow: m.twapWindow,
     };
     const agent = (await this.c.account('agent')).address;
-    const [slot0, twapTick, dec0, dec1, spacing, fee, bal0, bal1, block, gasLeftWei, fees, earned0, earned1] = await Promise.all([
-      this.read<any>(pool, poolAbi, 'slot0'), this.read<number>(v, this.vaultAbi, 'twapTick'),
-      this.read<number>(token0, erc20Abi, 'decimals'), this.read<number>(token1, erc20Abi, 'decimals'),
-      this.read<number>(pool, poolAbi, 'tickSpacing'), this.read<number>(pool, poolAbi, 'fee'),
-      this.read<bigint>(token0, erc20Abi, 'balanceOf', [v]), this.read<bigint>(token1, erc20Abi, 'balanceOf', [v]),
-      this.c.pub.getBlock(), this.c.pub.getBalance({ address: agent }), this.c.pub.estimateFeesPerGas() as Promise<FeeCap>,
-      this.read<bigint>(v, this.vaultAbi, 'feesEarned0'), this.read<bigint>(v, this.vaultAbi, 'feesEarned1'),
+    const [slot0, twapTick, dec0, dec1, spacing, fee, bal0, bal1, block, gasLeftWei, earned0, earned1] = await Promise.all([
+      read<any>(pool, poolAbi, 'slot0'), read<number>(v, this.vaultAbi, 'twapTick'),
+      read<number>(token0, erc20Abi, 'decimals'), read<number>(token1, erc20Abi, 'decimals'),
+      read<number>(pool, poolAbi, 'tickSpacing'), read<number>(pool, poolAbi, 'fee'),
+      read<bigint>(token0, erc20Abi, 'balanceOf', [v]), read<bigint>(token1, erc20Abi, 'balanceOf', [v]),
+      this.c.pub.getBlock({ blockNumber }), this.c.pub.getBalance({ address: agent, blockNumber }),
+      read<bigint>(v, this.vaultAbi, 'feesEarned0'), read<bigint>(v, this.vaultAbi, 'feesEarned1'),
     ]);
-    const sqrtP: bigint = slot0[0];
-    const p01 = priceFromSqrt(sqrtP, dec0, dec1); // token1 per token0
+    // the fee cap is for the next send, not a fact about this block
+    const fees = (await this.c.pub.estimateFeesPerGas()) as FeeCap;
+    const p01 = priceFromSqrt(slot0[0] as bigint, dec0, dec1); // token1 per token0
     const poolPrice = this.cfg.hskIsToken0 ? p01 : 1 / p01;
 
     let position: DeskState['position'] = null;
     if (tokenId !== 0n) {
-      const pos = await this.read<any>(npm, npmAbi, 'positions', [tokenId]);
-      const [a0, a1] = amountsForLiquidity(sqrtP, sqrtPriceAtTick(pos[5]), sqrtPriceAtTick(pos[6]), pos[7]);
-      // fees owed: simulate collect() as the vault (an eth_call, nothing is sent)
-      const { result } = await this.c.pub.simulateContract({ address: npm, abi: npmAbi, functionName: 'collect', account: v,
-        args: [{ tokenId, recipient: v, amount0Max: 2n ** 128n - 1n, amount1Max: 2n ** 128n - 1n }] });
-      position = { tickLower: pos[5], tickUpper: pos[6], amount0: a0, amount1: a1, fees0: result[0], fees1: result[1], liquidity: pos[7] };
+      const pos = await read<any>(npm, npmAbi, 'positions', [tokenId]);
+      const liquidity: bigint = pos[7];
+      const max = 2n ** 128n - 1n;
+      const calls: Hex[] = [];
+      if (liquidity > 0n) calls.push(encodeFunctionData({ abi: npmAbi, functionName: 'decreaseLiquidity', args: [{ tokenId, liquidity, amount0Min: 0n, amount1Min: 0n, deadline: block.timestamp + 3600n }] }));
+      calls.push(encodeFunctionData({ abi: npmAbi, functionName: 'collect', args: [{ tokenId, recipient: v, amount0Max: max, amount1Max: max }] }));
+      const { result } = await this.c.pub.simulateContract({ address: npm, abi: npmAbi, functionName: 'multicall', args: [calls], account: v, blockNumber });
+      const [p0, p1] = liquidity > 0n ? decodeFunctionResult({ abi: npmAbi, functionName: 'decreaseLiquidity', data: result[0] }) : [0n, 0n];
+      const [c0, c1] = decodeFunctionResult({ abi: npmAbi, functionName: 'collect', data: result[result.length - 1] });
+      position = { tickLower: pos[5], tickUpper: pos[6], amount0: p0, amount1: p1, fees0: c0 - p0, fees1: c1 - p1, liquidity };
     }
     // every figure in USDT at one exchange price
     const hskOf = (x0: bigint, x1: bigint) => (this.cfg.hskIsToken0 ? Number(x0) / 10 ** dec0 : Number(x1) / 10 ** dec1);
@@ -108,7 +115,7 @@ export class Desk {
     const feesUsd = usd(earned0 + owed0, earned1 + owed1);
     const startUsd = at(this.cfg.startFair)(this.cfg.start.amount0, this.cfg.start.amount1);
     const holdUsd = usd(this.cfg.start.amount0, this.cfg.start.amount1);
-    const gasUsd = (Number(this.gasWeiSpent()) / 1e18) * fair; // HSK gas valued at the same price
+    const gasUsd = (Number(this.gasWeiSpent(blockNumber)) / 1e18) * fair; // HSK gas valued at the same price
     const vsHoldUsd = navUsd - gasUsd - holdUsd;
     const vsHoldPct = holdUsd > 0 ? (vsHoldUsd / holdUsd) * 100 : 0;
     const riskUsd = hskOf(bal0, bal1) * fair;
@@ -119,7 +126,7 @@ export class Desk {
       gasLeftWei, gasReserveWei: EXIT_GAS_UNITS * fees.maxFeePerGas, sendCostWei: REBALANCE_GAS_LIMIT * fees.maxFeePerGas, riskUsd,
     };
     return {
-      state, tokenId, fees, fair, priceAt, navUsd, principalUsd: navUsd - feesUsd, feesUsd, startUsd, holdUsd, gasUsd,
+      state, tokenId, fees, fair, priceAt, block: Number(blockNumber), navUsd, principalUsd: navUsd - feesUsd, feesUsd, startUsd, holdUsd, gasUsd,
       vsStartUsd: navUsd - gasUsd - startUsd, vsHoldUsd, vsHoldPct,
     };
   }

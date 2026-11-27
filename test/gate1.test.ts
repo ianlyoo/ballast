@@ -80,12 +80,17 @@ describe('Gate 1: reconciled exit on a pinned testnet fork', () => {
   it('only the agent (or the owner) can pull; the pull returns principal and fees apart and leaves zero liquidity', async () => {
     await reverts(sim('keeper', 'pullLiquidity', [NOTE]), 'NotAgent');
     await reverts(sim('agent', 'exitSwap', [NOTE]), 'NotStopped'); // the sale comes only after the pull
+    const mark = await desk.snapshot(FAIR); // pinned to the block the pull executes on top of
     const rc = await agentSend('pullLiquidity', [NOTE]);
+    assert.equal(BigInt(mark.block!), rc.blockNumber - 1n);
     const ev = parseEventLogs({ abi: V, logs: rc.logs, eventName: 'PositionClosed' })[0] as any;
     // the fees booked are exactly what the position owed before the pull (simulated collect, same state)
     assert.equal(ev.args.fees0, beforePull.state.position!.fees0);
     assert.equal(ev.args.fees1, beforePull.state.position!.fees1);
     assert.ok(ev.args.principal0 + ev.args.principal1 > 0n);
+    // the mark's principal and fees are what the position manager then paid out, to the unit (eth_call valuation)
+    assert.deepEqual([ev.args.principal0, ev.args.principal1, ev.args.fees0, ev.args.fees1],
+      [mark.state.position!.amount0, mark.state.position!.amount1, mark.state.position!.fees0, mark.state.position!.fees1]);
     const pos = await read<any>(c.net.positionManager, npmAbi, 'positions', [tokenId]);
     assert.equal(pos[7], 0n, 'zero liquidity left');
     assert.equal(pos[10] + pos[11], 0n, 'nothing left owed');

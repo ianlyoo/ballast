@@ -44,10 +44,11 @@ export class TxJournal {
 
   pending(chainId: number): JournalLine[] { return this.latest().filter((l) => l.chainId === chainId && l.status === 'submitted'); }
 
-  /// Network fees paid on one chain by the given roles, each receipt once.
-  gasWei(chainId: number, roles: string[]): bigint {
+  /// Network fees paid on one chain by the given roles, each receipt once (up to a block, for a pinned mark).
+  gasWei(chainId: number, roles: string[], atBlock?: bigint): bigint {
     let g = 0n;
-    for (const l of this.latest()) if (l.chainId === chainId && roles.includes(l.role) && l.gasWei) g += BigInt(l.gasWei);
+    for (const l of this.latest())
+      if (l.chainId === chainId && roles.includes(l.role) && l.gasWei && (atBlock === undefined || (l.block !== undefined && BigInt(l.block) <= atBlock))) g += BigInt(l.gasWei);
     return g;
   }
 }
