@@ -13,6 +13,7 @@ import { ReplayFeed } from '../src/market.js';
 import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
 import { DEMO_DEFAULTS, Tx, deployDemo, ownerDeposit, takerMoveTo, takerRoundTrip, type World } from '../src/setup.js';
 import { addrOf, forkClients, reverts, warp } from './helpers.js';
+import { runKeeper } from '../src/keeper.js';
 
 const c = await forkClients();
 const tx = new Tx(c, true);
@@ -152,8 +153,10 @@ describe('BallastVault on an HSK testnet fork', () => {
     const left = await read<bigint>(w.hsk, erc20Abi, 'balanceOf', [w.vault]);
     await takerMoveTo(c, tx, w, FAIR * 0.8, 'crash further -20%');
     await warp(c, 120);
-    const h = await (await c.wallet('keeper')).writeContract({ address: w.vault, abi: V, functionName: 'stopOut', args: [] } as any);
-    await c.pub.waitForTransactionReceipt({ hash: h });
+    const lines: string[] = [];
+    const k = await runKeeper(c, tx, w.vault, { intervalMs: 0, rounds: 2, log: (l) => lines.push(l) }); // the standing keeper loop (scripts/keeper.ts)
+    assert.equal(k.fired, 1, lines.join(' | '));
+    assert.match(lines[1], /no action \(stopped; nothing left to sell within the bound\)/);
     const now = await read<bigint>(w.hsk, erc20Abi, 'balanceOf', [w.vault]);
     assert.ok(left === 0n || now < left, `sold more: ${left} -> ${now}`);
   });
