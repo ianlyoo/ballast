@@ -12,7 +12,7 @@ import { LIMITS, within } from './settings.js';
 import type { Intent, IntentParser } from './intent.js';
 import { isFresh, MAX_QUOTE_AGE_S, utc, type FairQuote } from './market.js';
 import type { Mandate } from './policy.js';
-import { tickForUsdPrice } from './policy.js';
+import { inRange, tickForUsdPrice } from './policy.js';
 import type { Tx, TxRecord, World } from './setup.js';
 import type { Clients } from './wallet.js';
 
@@ -121,9 +121,9 @@ export class Chat {
         const p = snap.state.position;
         const lo = p ? 1.0001 ** p.tickLower * 10 ** (this.w.dec0 - this.w.dec1) : 0, hi = p ? 1.0001 ** p.tickUpper * 10 ** (this.w.dec0 - this.w.dec1) : 0;
         const [a, b] = this.w.hskIsToken0 ? [lo, hi] : [1 / hi, 1 / lo];
-        const inRange = p ? fair >= a && fair <= b : false;
+        const active = inRange(p, snap.state.spotTick);
         return { intent, reply: [
-          p ? `Position: ${a.toFixed(5)}–${b.toFixed(5)} USDT/HSK, ${inRange ? 'in range, earning fees' : 'OUT of range'}.` : 'No open position.',
+          p ? `Position: ${a.toFixed(5)}–${b.toFixed(5)} USDT/HSK, ${active ? 'in range at the pool price, earning fees' : 'OUT of range at the pool price'}.` : 'No open position.',
           `Inventory ${hsk(inv0, inv1).toFixed(1)} WHSK + ${usdt(inv0, inv1).toFixed(2)} USDT. At ${fair.toFixed(5)} (${new Date(snap.priceAt * 1000).toISOString().slice(11, 19)} UTC): principal ${usd(snap.principalUsd)}, fees ${usd(snap.feesUsd)}, agent gas ${(snap.gasUsd / fair).toFixed(5)} HSK.`,
           `Against never having deposited (net tokens in, at today's price): ${usd(snap.vsHoldUsd)} (${pct(snap.vsHoldPct)}). Against net capital in ${usd(snap.capitalUsd)} (each deposit and withdrawal at its own price): ${usd(snap.vsCapitalUsd)}.`,
           `Settings: size ${s.sizePct}%, every ${s.intervalSec}s, risk ${s.risk}, loss limit ${s.lossLimitPct}%.${snap.state.stopped ? ' Vault is STOPPED.' : snap.state.paused ? ' Vault is PAUSED.' : ''}`,

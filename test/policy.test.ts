@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseChatRules } from '../src/intent.js';
-import { DEFAULT_SETTINGS, decide, rangeFor, tickForUsdPrice, type DeskState } from '../src/policy.js';
+import { DEFAULT_SETTINGS, decide, inRange, rangeFor, tickForUsdPrice, type DeskState } from '../src/policy.js';
 import { amountsForLiquidity, priceAtTick, sqrtPriceAtTick, tickAtPrice } from '../src/v3math.js';
 
 const base = (o: Partial<DeskState> = {}): DeskState => {
@@ -105,4 +105,20 @@ describe('chat rules parser', () => {
     ['why did you do that?', { kind: 'explain' }],
   ];
   for (const [text, want] of cases) it(text, () => assert.deepEqual(parseChatRules(text), want));
+});
+
+describe('in range is the pool price inside the position', () => {
+  const p = { tickLower: -600, tickUpper: 600 };
+  it('lower tick is inside, upper tick is not (V3 active range)', () => {
+    assert.equal(inRange(p, -600), true);
+    assert.equal(inRange(p, 599), true);
+    assert.equal(inRange(p, 600), false);
+    assert.equal(inRange(null, 0), false);
+  });
+  it('an exchange price inside the range does not make it active when the pool sits outside', () => {
+    const s = { hskIsToken0: true, dec0: 18, dec1: 6 } as const;
+    const exchangeTick = tickForUsdPrice(s, 1.0001 ** 0 * 1e12); // the exchange price maps to the middle of the range
+    assert.ok(exchangeTick > p.tickLower && exchangeTick < p.tickUpper);
+    assert.equal(inRange(p, 900), false, 'pool spot outside: no fees, whatever the exchange says');
+  });
 });

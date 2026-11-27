@@ -17,7 +17,7 @@ import { TxJournal } from '../src/journal.js';
 import { Ledger } from '../src/ledger.js';
 import { ageOf, isFresh, LiveFeed, ReplayFeed, type FairFeed } from '../src/market.js';
 import { CodedError, errorCode } from '../src/errors.js';
-import { DEFAULT_SETTINGS, type Mandate } from '../src/policy.js';
+import { DEFAULT_SETTINGS, inRange, type Mandate } from '../src/policy.js';
 import { Tx, type World } from '../src/setup.js';
 import { SettingsStore } from '../src/settings.js';
 import { clients } from '../src/wallet.js';
@@ -90,7 +90,7 @@ async function state(session: string) {
     fair: s.fair, poolPrice: s.poolPrice, priceSource: q.source, priceAgeSec: Math.round(ageOf(q)), priceFresh: isFresh(q),
     priceAt: last.priceAt, navUsd: last.navUsd, principalUsd: last.principalUsd, feesUsd: last.feesUsd, gasUsd: last.gasUsd,
     capitalUsd: last.capitalUsd, holdUsd: last.holdUsd, vsHoldUsd: last.vsHoldUsd, vsHoldPct: last.vsHoldPct, vsCapitalUsd: last.vsCapitalUsd,
-    position: pos && { lo: pos[0], hi: pos[1], inRange: s.fair >= pos[0] && s.fair <= pos[1] },
+    position: pos && { lo: pos[0], hi: pos[1], inRange: inRange(s.position, s.spotTick) },
     stopBand: { lo: stopLo, hi: stopHi },
     stopped: s.stopped, paused: s.paused,
     mandate: { minIntervalSec: m.minInterval, twapWindowSec: m.twapWindow, maxSpotTwapGapTicks: m.maxSpotTwapGap, maxSwapMoveTicks: m.maxSwapMove },

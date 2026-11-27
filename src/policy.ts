@@ -58,6 +58,12 @@ export type Action =
     };
 
 /// Pool tick for a USDT-per-HSK price, whichever token is token0.
+/// A position earns fees while the pool's own price is inside it: lower <= spot tick < upper (V3's active
+/// range excludes the upper tick). The exchange price does not decide this; the pool can sit elsewhere.
+export function inRange(p: { tickLower: number; tickUpper: number } | null, spotTick: number): boolean {
+  return !!p && p.tickLower <= spotTick && spotTick < p.tickUpper;
+}
+
 export function tickForUsdPrice(s: Pick<DeskState, 'hskIsToken0' | 'dec0' | 'dec1'>, usdPerHsk: number): number {
   return s.hskIsToken0 ? tickAtPrice(usdPerHsk, s.dec0, s.dec1) : tickAtPrice(1 / usdPerHsk, s.dec0, s.dec1);
 }
