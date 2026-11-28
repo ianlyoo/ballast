@@ -300,3 +300,10 @@
 2026-11-28T05:31:24.373Z block 30748373 exch 0.079785 pool 0.07938 gap 50 bps -> NONE: pool is 50 bps below exchanges, inside fee 30 + buffer 20 bps
 2026-11-28T05:36:25.912Z block 30748524 exch 0.07988999999999999 pool 0.07938 gap 63 bps -> OPPORTUNITY: gap 63 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.310 USDT at the exchange price, against gas 0.0033 USDT
 2026-11-28T05:41:27.397Z block 30748675 exch 0.07985 pool 0.07938 gap 58 bps -> OPPORTUNITY: gap 58 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.260 USDT at the exchange price, against gas 0.0033 USDT
+2026-11-28T05:46:29.066Z block 30748826 exch 0.07974999999999999 pool 0.07938 gap 46 bps -> NONE: pool is 46 bps below exchanges, inside fee 30 + buffer 20 bps
+2026-11-28T05:51:30.543Z block 30748977 exch 0.079765 pool 0.07938 gap 48 bps -> NONE: pool is 48 bps below exchanges, inside fee 30 + buffer 20 bps
+2026-11-28T05:56:32.129Z block 30749128 exch 0.079845 pool 0.07938 gap 58 bps -> OPPORTUNITY: gap 58 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.254 USDT at the exchange price, against gas 0.0033 USDT
+2026-11-28T06:01:33.659Z block 30749278 exch 0.07985500000000001 pool 0.07938 gap 59 bps -> OPPORTUNITY: gap 59 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.266 USDT at the exchange price, against gas 0.0033 USDT
+2026-11-28T06:06:35.100Z block 30749429 exch 0.07982 pool 0.07938 gap 55 bps -> OPPORTUNITY: gap 55 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.222 USDT at the exchange price, against gas 0.0033 USDT
+2026-11-28T06:11:36.470Z block 30749580 exch 0.0798 pool 0.07938 gap 52 bps -> OPPORTUNITY: gap 52 bps beats fee + buffer; an inventory trade (buy WHSK, 100 USDT, fee included) marks +0.197 USDT at the exchange price, against gas 0.0033 USDT
+2026-11-28T06:16:38.046Z block 30749730 exch 0.07974 pool 0.07938 gap 45 bps -> NONE: pool is 45 bps below exchanges, inside fee 30 + buffer 20 bps

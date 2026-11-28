@@ -31,7 +31,7 @@ const journal = new TxJournal(join(RUN, 'journal.jsonl'));
 const settled = journal.receipts();
 const refused = settled.filter((l) => l.status === 'reverted' && refusalOf(l)).length, otherReverts = settled.filter((l) => l.status === 'reverted').length - refused;
 // fees: each receipt's full fee as the chain charged it (execution + L1 data fee), from the run's reconciliation
-// against the chain (scripts/reconcile-run.ts), which must hold, on exactly the files read here, before a figure is written
+// against the chain (scripts/reconcile-run.ts), which must hold on exactly this summary, world and journal (ledger.jsonl is not covered) before a figure is written
 const rec = reconciledReport(RUN);
 const roles = Object.keys(rec.feesByRole).sort();
 const fees = (rs: string[]) => rs.reduce((a, r) => a + parseEther(rec.feesByRole[r]?.feesHsk ?? '0'), 0n);

@@ -41,7 +41,7 @@ flowchart LR
   chat -->|"size, interval, risk, loss limit"| desk
   chat -->|"on-chain change: preview"| owner
   owner -->|"confirm"| server
-  server -->|"owner key: setStopBand, pause, resume"| vault
+  server -->|"owner key: setStopBand, pause, resume, ownerClose, withdraw"| vault
   gate["Gate HSK/USDT order book"] -->|"exchange price"| desk["src/desk.ts: one tick"]
   pool[("HSKSwap pool: slot0, TWAP")] -->|"pool state"| desk
   desk -->|"inputs"| policy["src/policy.ts: pure decision"]
@@ -195,7 +195,7 @@ This test found a real bug: with a price limit the router can spend less than it
 `scripts/mainnet-watch.ts` compares the real WHSK/USDT pool with the exchange price every five minutes. Each check records the exchange price, the pool's spot and TWAP, a QuoterV2 quote for a fixed USDT size each way at the same block (the size is in each row and in the figures below), and the gas price. It **sends nothing**. It is a screen, not the desk: it shares only the desk's gap threshold (fee + buffer) and checks the edge at a fixed size after the gas of the direction it picked. The desk would also weigh its inventory, risk settings and mandate, so an OPPORTUNITY row does not show that the desk would trade.
 
 <!-- fig:watch -->
-303 checks from 2026-11-27T04:28Z to 2026-11-28T05:41Z (mainnet blocks 30703285–30748675). The pool sat -50 to 256 bps from the exchange price. **297** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **6** did not (NONE). The latest NONE: 2026-11-28T05:31Z, block 30748373: pool is 50 bps below exchanges, inside fee 30 + buffer 20 bps. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
+309 checks from 2026-11-27T04:28Z to 2026-11-28T06:11Z (mainnet blocks 30703285–30749580). The pool sat -50 to 256 bps from the exchange price. **301** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **8** did not (NONE). The latest NONE: 2026-11-28T05:51Z, block 30748977: pool is 48 bps below exchanges, inside fee 30 + buffer 20 bps. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
 <!-- /fig:watch -->
 
 ## What is staged
@@ -235,6 +235,7 @@ npx hardhat compile
 
 npx tsx --test test/policy.test.ts                                              # pure: policy, tick conversions, chat parser
 npx tsx --test test/server.test.ts test/market.test.ts test/reconcile.test.ts test/keys.test.ts test/intent.test.ts test/errors.test.ts
+npx tsx --test test/reconcile-run.test.ts test/journal-model.test.ts               # the run reconciler (recorded chain answers); the journal model
 FORK_BLOCK=36282525 npx hardhat node --port 8545                                # fork of HSK testnet
 RPC_URL=http://127.0.0.1:8545 npx tsx --test test/gate1.test.ts
 RPC_URL=http://127.0.0.1:8545 npx tsx --test test/vault.test.ts
