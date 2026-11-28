@@ -160,3 +160,20 @@ describe("reconcile-run: each receipt's role is the manifest's, and its sender i
     assert.ok(allHold(await check(f)));
   });
 });
+
+describe('reconcile-run: one chain, named alike by the node, the configuration, the summary and every journal line', () => {
+  it("one journal line of the LP approval on chain 177 is refused before any receipt is read", async () => {
+    const f = files();
+    const l = f.lines.find((x) => x.hash === LP_APPROVAL)!;
+    l.chainId = 177;
+    await assert.rejects(check(f), /chain/);
+  });
+  it('a node on another chain than the configuration is refused', async () => {
+    await assert.rejects(check(files(), chain({ [callKey('getChainId', undefined)]: 177 })), /chain/);
+  });
+  it('a summary on another chain is refused', async () => {
+    const f = files();
+    f.summary.chainId = 177;
+    await assert.rejects(check(f), /chain/);
+  });
+});

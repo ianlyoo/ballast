@@ -1,5 +1,6 @@
 // A finished run reconciled against the chain, reading only (no key, nothing sent). The command is
 // scripts/reconcile-run.ts; this is its logic, driven by any reader of the chain (a test replays recorded answers).
+//   The node, the configuration, summary.json and every journal line must name one chain, or nothing is checked.
 //   0. the journal's receipts are exactly the run's manifest (summary.txs, by the hash in each explorer link, and
 //      txCount): none missing, none extra, none twice;
 //   1. every receipt the journal holds matches the chain's receipt for that hash: status, gas used, fee, block;
@@ -37,7 +38,11 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
   if (recorded && opts.feeBasis && opts.feeBasis !== recorded) throw new Error(`the run records fee basis '${recorded}'; '${opts.feeBasis}' was named`);
   if (!recorded && !opts.feeBasis) throw new Error("the run records no fee basis (it predates summary.feeBasis): name it (FEE_BASIS=execution for a journal written before 91b9c2d)");
   const feeBasis = { basis: (recorded ?? opts.feeBasis)!, from: recorded ? 'summary.json' : 'named by the caller' };
-  if (summary.chainId !== net.chainId) throw new Error(`the run is on chain ${summary.chainId}, the network is ${net.chainId}`);
+  // one chain before anything is folded: the node's own answer, the configuration, the summary, every journal line
+  const node = await pub.getChainId();
+  const lines = journal.lines().filter((l) => l.chainId !== net.chainId);
+  if (node !== net.chainId || summary.chainId !== net.chainId || lines.length)
+    throw new Error(`not one chain: the node answers ${node}, the configuration ${net.chainId}, the summary ${summary.chainId}${lines.length ? `, ${lines.length} journal line(s) another (${[...new Set(lines.map((l) => l.chainId))].join(', ')})` : ''}`);
   const receipts = journal.receipts(), open = journal.pending(net.chainId);
   const vault = (world.vault as string).toLowerCase(), owner = (world.owner as string).toLowerCase();
   const tokens = { [world.hsk.toLowerCase()]: 'mWHSK', [world.usd.toLowerCase()]: 'mUSDT' } as Record<string, string>;
