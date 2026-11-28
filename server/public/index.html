@@ -122,7 +122,7 @@ async function ask(text) {
     const row = el('div', { class: 'confirm' }, yes, no); m.append(row);
     yes.onclick = async () => { row.remove(); const c = await post('/api/confirm', { id: r.pending.id, digest: r.pending.digest });
       if (c.error) return say('Error: ' + c.error, 'bot');
-      const links = el('div'); for (const t of c.txs) links.append(el('div', {}, el('a', { href: t.link, target: '_blank' }, t.label + ' ↗')));
+      const links = el('div'); for (const t of c.txs) links.append(el('div', {}, el('a', { href: t.link, target: '_blank' }, t.label + '\u00a0↗')));
       say('Signed by the owner on chain.', 'bot', links); refresh(); };
     no.onclick = async () => { row.remove(); const c = await post('/api/cancel', { id: r.pending.id }); say(c.error ? 'Error: ' + c.error : 'Cancelled. Nothing was sent.', 'bot'); };
   }
@@ -148,7 +148,7 @@ async function refresh() {
   let s; try { s = await (await fetch('/api/state', { headers: auth() })).json(); } catch { return; }
   if (s.error) return;
   if (s.noPrice) { $('nav').textContent = '—'; $('split').textContent = 'no exchange price yet: nothing is valued until the first quote'; return; }
-  $('net').replaceChildren('HSK Chain ' + s.network + ' (' + s.chainId + ') · ', el('a', { href: s.links.vault, target: '_blank' }, 'vault ↗'), ' · ', el('a', { href: s.links.pool, target: '_blank' }, 'HSKSwap pool ↗'), ' · chat model: ' + s.chatModel);
+  $('net').replaceChildren('HSK Chain ' + s.network + ' (' + s.chainId + ') · ', el('a', { href: s.links.vault, target: '_blank' }, 'vault\u00a0↗'), ' · ', el('a', { href: s.links.pool, target: '_blank' }, 'HSKSwap pool\u00a0↗'), ' · chat model: ' + s.chatModel);
   const at = new Date(s.priceAt * 1000).toLocaleTimeString('en-GB');
   $('nav').textContent = usd(s.navUsd); $('split').textContent = `principal ${usd(s.principalUsd)} + fees ${usd(s.feesUsd)} · at ${s.fair.toFixed(5)} (${s.priceSource}, ${at}${s.priceFresh ? '' : `, STALE: ${s.priceAgeSec}s old`})`;
   $('hold').textContent = `holding ${usd(s.holdUsd)} · net capital in ${usd(s.capitalUsd)} (${sgn(s.vsCapitalUsd)}) · gas ${(s.gasUsd / s.fair).toFixed(5)} HSK`;
@@ -164,7 +164,7 @@ async function refresh() {
     const what = el('td', {}, e.reason);
     if (e.nav) what.append(el('div', { class: 'ai' }, `at ${e.nav.fair.toFixed(5)}: value ${usd(e.nav.navUsd)} · fees ${usd(e.nav.feesUsd)} · gas ${((e.nav.gasUsd ?? 0) / e.nav.fair).toFixed(5)} HSK · vs hold ${pct(e.nav.vsHoldPct)}`));
     if (e.kind === 'chat' && e.facts) what.append(el('div', { class: 'ai' }, `understood by ${e.facts.parsedBy} as ${JSON.stringify(e.facts.intent)}`));
-    const links = el('div'); for (const t of e.txs || []) if (t.link.startsWith('http')) links.append(el('a', { href: t.link, target: '_blank' }, t.label + ' ↗'));
+    const links = el('div'); for (const t of e.txs || []) if (t.link.startsWith('http')) links.append(el('a', { href: t.link, target: '_blank' }, t.label + '\u00a0↗'));
     what.append(links);
     rows.append(el('tr', {}, el('td', { class: 't' }, new Date(e.t).toLocaleTimeString('en-GB')), el('td', { class: 'kind k-' + e.kind }, e.kind), what));
   }
