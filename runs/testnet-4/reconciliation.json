@@ -84,6 +84,9 @@
   "world": "0xd144d066764c3576f15819984c9e287612b664cd",
   "token0": "0x460ffbbbd53c9d97e3c163a6a1e53d9b7592bfb6",
   "token1": "0xeb2bf055b015c4d2625e7cba809bb8dd2a416bb5",
+  "baseIsToken0": false,
+  "usd": "0xeb2bf055b015c4d2625e7cba809bb8dd2a416bb5",
+  "hsk": "0x460ffbbbd53c9d97e3c163a6a1e53d9b7592bfb6",
   "ok": true
  },
  "vaultTokens": [
@@ -113,5 +116,13 @@
   "the vault is the one the run's creation receipt deployed, holding the tokens the run names": true,
   "the vault's final token balances equal what its receipts' Transfer logs moved": true
  },
- "checkedAt": "2026-11-28T04:40:00.036Z"
+ "inputs": {
+  "digest": "9739061f64284539bdc39387699787163fc083e6f6a12e1ac2d4eedc7bb144b3",
+  "files": {
+   "summary.json": "da821ca9aa01c1c3de926125fc56886573322994998c25db4bbc868585f15715",
+   "world.json": "d595a165d45cc0b633bcbd7da1a878584132d52f8dea52ebcb24ec2a013d973f",
+   "journal.jsonl": "3c250ab0ea774489e1df836905ab32d970f1cd45b4d91b8dcd9f5dfea5ed556f"
+  }
+ },
+ "checkedAt": "2026-11-28T05:20:59.302Z"
 }
