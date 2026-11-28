@@ -14,8 +14,9 @@
 //      its successful transactions sent to others, from the
 //      chain's own transactions, and equals its balance change across the run's blocks;
 //   3. the vault is the contract the run's own creation receipt deployed (the manifest's `deploy BallastVault`
-//      transaction, sent by the owner), named alike by summary.json and world.json, and its token0/token1 on chain
-//      are the tokens world.json names; only then:
+//      transaction, sent by the owner), named alike by summary.json and world.json; its sides are the chain's: the
+//      USD side is its token0 or token1 as the vault's immutable baseIsToken0() says, the HSK side the other, and
+//      world.json's token0/token1, usd/hsk and hskIsToken0 must all say the same; only then, under those labels:
 //      the vault's final balance of each token equals what the Transfer logs of the run's receipts moved in
 //      and out of it, to the base unit.
 import { erc20Abi, formatEther, parseAbi, parseAbiItem, parseEther, parseEventLogs, type Address, type Hex, type PublicClient } from 'viem';
@@ -46,7 +47,6 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
     throw new Error(`not one chain: the node answers ${node}, the configuration ${net.chainId}, the summary ${summary.chainId}${lines.length ? `, ${lines.length} journal line(s) another (${[...new Set(lines.map((l) => l.chainId))].join(', ')})` : ''}`);
   const receipts = journal.receipts(), open = journal.pending(net.chainId);
   const vault = (world.vault as string).toLowerCase(), owner = (world.owner as string).toLowerCase();
-  const tokens = { [world.hsk.toLowerCase()]: 'mWHSK', [world.usd.toLowerCase()]: 'mUSDT' } as Record<string, string>;
   const hashOf = (link: string) => (/\/tx\/(0x[0-9a-fA-F]{64})$/.exec(link)?.[1] ?? link).toLowerCase();
   const creations = (summary.txs as { label: string; link: string }[]).filter((t) => t.label.startsWith('deploy BallastVault')).map((t) => hashOf(t.link));
   let creation: { hash: string; address?: string; from: string; status: string } | undefined;
@@ -54,7 +54,7 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
   const transfer = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
 
   const mismatches: string[] = [];
-  const moved: Record<string, bigint> = Object.fromEntries(Object.keys(tokens).map((t) => [t, 0n]));
+  const moved: Record<string, bigint> = {}; // every token's net Transfer into the vault; the vault's own two are picked below
   const byRole: Record<string, { fees: bigint; l1: bigint }> = {};
   let ownerFees = 0n, ownerValue = 0n, first = BigInt(Number.MAX_SAFE_INTEGER), last = 0n;
   for (const l of receipts) {
@@ -73,7 +73,7 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
     if (r.blockNumber > last) last = r.blockNumber;
     for (const e of parseEventLogs({ abi: [transfer], logs: r.logs })) {
       const tk = e.address.toLowerCase();
-      if (!(tk in moved)) continue;
+      moved[tk] ??= 0n;
       if (e.args.to.toLowerCase() === vault) moved[tk] += e.args.value;
       if (e.args.from.toLowerCase() === vault) moved[tk] -= e.args.value;
     }
@@ -81,16 +81,20 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
 
   const outlay = parseEther(summary.ownerHskSpent);
   const [before, after] = await Promise.all([pub.getBalance({ address: owner as Address, blockNumber: first - 1n }), pub.getBalance({ address: owner as Address, blockNumber: last })]);
-  // the vault: the creation receipt's contract, named alike by both files, holding the pair world.json names
+  // the vault: the creation receipt's contract, named alike by both files; its pair and which side is USD, from the chain
   const deployed = creation?.status === 'success' ? creation.address : undefined;
-  const pair = parseAbi(['function token0() view returns (address)', 'function token1() view returns (address)']);
-  const side = (fn: 'token0' | 'token1') => (deployed ? pub.readContract({ address: deployed as Address, abi: pair, functionName: fn, blockNumber: last }).then((a) => a.toLowerCase(), () => null) : null);
-  const [token0, token1] = await Promise.all([side('token0'), side('token1')]);
-  const lc = (a?: string) => a?.toLowerCase();
+  const pair = parseAbi(['function token0() view returns (address)', 'function token1() view returns (address)', 'function baseIsToken0() view returns (bool)']);
+  const read = <T,>(fn: 'token0' | 'token1' | 'baseIsToken0') => (deployed ? pub.readContract({ address: deployed as Address, abi: pair, functionName: fn, blockNumber: last }).then((a) => a as T, () => null) : null);
+  const [t0, t1, baseIsToken0] = await Promise.all([read<string>('token0'), read<string>('token1'), read<boolean>('baseIsToken0')]);
+  const lc = (a?: string | null) => a?.toLowerCase();
+  const token0 = lc(t0) ?? null, token1 = lc(t1) ?? null;
+  const usdSide = baseIsToken0 === null ? null : baseIsToken0 ? token0 : token1, hskSide = baseIsToken0 === null ? null : baseIsToken0 ? token1 : token0;
   const vaultId = {
-    creations: creations.length, createdBy: creation?.hash ?? null, deployed: deployed ?? null, summary: lc(summary.vault), world: vault, token0, token1,
+    creations: creations.length, createdBy: creation?.hash ?? null, deployed: deployed ?? null, summary: lc(summary.vault), world: vault, token0, token1, baseIsToken0,
+    usd: usdSide, hsk: hskSide,
     ok: creations.length === 1 && !!deployed && creation!.from === owner && lc(summary.vault) === deployed && vault === deployed
-      && token0 === lc(world.token0) && token1 === lc(world.token1) && lc(world.hsk) === (world.hskIsToken0 ? token0 : token1) && lc(world.usd) === (world.hskIsToken0 ? token1 : token0),
+      && !!token0 && !!token1 && typeof baseIsToken0 === 'boolean'
+      && token0 === lc(world.token0) && token1 === lc(world.token1) && lc(world.usd) === usdSide && lc(world.hsk) === hskSide && world.hskIsToken0 === !baseIsToken0,
   };
   // the keys: the owner and agent the vault names, the others as recorded (or funded, for an older run)
   const named = parseAbi(['function owner() view returns (address)', 'function agent() view returns (address)']);
@@ -111,9 +115,11 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
     ...seen.filter((x) => manifestRole.get(x.hash)?.role !== x.role || !keys[x.role]?.address || keys[x.role].address !== x.from)
       .map((x) => `${x.hash}: journal role ${x.role}, manifest role ${manifestRole.get(x.hash)?.role}, sender ${x.from}, ${x.role} key ${keys[x.role]?.address ?? 'unknown'}`),
   ];
-  const vaultTokens = !vaultId.ok ? [] : await Promise.all(Object.keys(tokens).map(async (tk) => {
+  // labelled by the chain's sides, never by the world file's names
+  const vaultTokens = !vaultId.ok ? [] : await Promise.all(([[hskSide!, 'mWHSK'], [usdSide!, 'mUSDT']] as const).map(async ([tk, token]) => {
     const held = await pub.readContract({ address: tk as Address, abi: erc20Abi, functionName: 'balanceOf', args: [vault as Address], blockNumber: last });
-    return { token: tokens[tk], address: tk, fromReceipts: moved[tk].toString(), onChain: held.toString(), match: held === moved[tk] };
+    const net = moved[tk] ?? 0n;
+    return { token, address: tk, fromReceipts: net.toString(), onChain: held.toString(), match: held === net };
   }));
 
   // the run's own list of what it sent, against the journal's receipts

@@ -96,6 +96,21 @@ describe('reconcile-run: the vault is the one the run deployed, holding the toke
     assert.equal(allHold(out), false);
     assert.equal(out.vault.ok, false);
   });
+  it("the token names swapped and hskIsToken0 flipped (the vault's own pair and order kept) fail: the sides are the vault's baseIsToken0()", async () => {
+    const f = files();
+    [f.world.hsk, f.world.usd] = [f.world.usd, f.world.hsk];
+    f.world.hskIsToken0 = !f.world.hskIsToken0;
+    const out = await check(f);
+    assert.equal(allHold(out), false);
+    assert.equal(out.vault.ok, false);
+    assert.deepEqual(out.vaultTokens, []); // no balance is certified under the world's labels
+  });
+  it("as recorded, the labels come from the chain: mUSDT is the vault's base (stablecoin) side", async () => {
+    const out = await check();
+    const w = files().world;
+    assert.equal((out.vault as any).baseIsToken0, false);
+    assert.deepEqual(out.vaultTokens.map((v) => [v.token, v.address]), [['mWHSK', w.hsk], ['mUSDT', w.usd]]);
+  });
 });
 
 /// testnet-4 as a run that records the full fee: summary.feeBasis 'full', each receipt's journaled fee the chain's full fee
