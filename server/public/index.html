@@ -162,7 +162,7 @@ async function refresh() {
   const rows = $('rows'); rows.replaceChildren();
   for (const e of s.log) {
     const what = el('td', {}, e.reason);
-    if (e.nav) what.append(el('div', { class: 'ai' }, `at ${e.nav.fair}: value ${usd(e.nav.navUsd)} · fees ${usd(e.nav.feesUsd)} · gas ${((e.nav.gasUsd ?? 0) / e.nav.fair).toFixed(5)} HSK · vs hold ${pct(e.nav.vsHoldPct)}`));
+    if (e.nav) what.append(el('div', { class: 'ai' }, `at ${e.nav.fair.toFixed(5)}: value ${usd(e.nav.navUsd)} · fees ${usd(e.nav.feesUsd)} · gas ${((e.nav.gasUsd ?? 0) / e.nav.fair).toFixed(5)} HSK · vs hold ${pct(e.nav.vsHoldPct)}`));
     if (e.kind === 'chat' && e.facts) what.append(el('div', { class: 'ai' }, `understood by ${e.facts.parsedBy} as ${JSON.stringify(e.facts.intent)}`));
     const links = el('div'); for (const t of e.txs || []) if (t.link.startsWith('http')) links.append(el('a', { href: t.link, target: '_blank' }, t.label + ' ↗'));
     what.append(links);
