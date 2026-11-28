@@ -194,8 +194,9 @@ FORK_CHAIN=177 RPC_URL=http://127.0.0.1:8546 npx tsx --test test/mainnet-fork.te
 # the whole story from one script; keys come only from one seed on stdin (STDIN_SECRETS=seed),
 # each role's key derived from it in src/wallet.ts; BALLAST_NETWORK=fork|testnet
 BALLAST_NETWORK=testnet npx tsx scripts/demo.ts
-# then reconcile the run against the chain (read-only; writes <run>/reconciliation.json, which figures.ts requires)
-BALLAST_NETWORK=testnet npx tsx scripts/reconcile-run.ts runs/testnet-4
+# then reconcile the run against the chain (read-only; writes <run>/reconciliation.json, which figures.ts requires).
+# A new run records its fee basis; testnet-4's journal predates it (execution fees only), so it is named:
+FEE_BASIS=execution BALLAST_NETWORK=testnet npx tsx scripts/reconcile-run.ts runs/testnet-4
 
 # chat + dashboard on a deployed world, ticking against the live HSK price
 BALLAST_NETWORK=testnet npx tsx server/index.ts            # http://127.0.0.1:8787

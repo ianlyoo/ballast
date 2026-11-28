@@ -165,6 +165,7 @@ const summary = {
   beforeStress: beforeStress && view(beforeStress), end: view(end),
   exposure: beforeStress && { hskBeforeCrash: hskHeld(beforeStress), hskAtEnd: hskHeld(end) },
   refusals: refusals.map((r) => ({ label: r.label, error: r.error, link: r.link })),
+  feeBasis: 'full', // each journaled fee is the chain's full fee (feeOf); scripts/reconcile-run.ts matches on it
   txCount: tx.log.length, gasUsed: tx.gas, ownerHskSpent: formatEther(gas0 - gas1),
   txs: tx.log.map((r) => ({ label: r.label, link: r.link, gasUsed: r.gasUsed, role: r.role, ...(r.error ? { error: r.error } : {}) })),
 };

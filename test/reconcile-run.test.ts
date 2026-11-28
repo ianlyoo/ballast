@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { TxJournal, type JournalLine } from '../src/journal.js';
+import { feeOf } from '../src/setup.js';
 import { callKey, reconcileRun, type ChainReader } from '../src/runcheck.js';
 
 const RUN = 'runs/testnet-4', NET = { name: 'testnet', chainId: 133 };
@@ -26,10 +27,11 @@ function chain(extra: Record<string, unknown> = {}): ChainReader {
   } }) as ChainReader;
 }
 
-async function check(f = files(), reader = chain()) {
+// testnet-4's journal predates the full fee (91b9c2d) and its summary records no basis: it is named, as its command does
+async function check(f = files(), reader = chain(), opts: { feeBasis?: 'execution' } = { feeBasis: 'execution' }) {
   const journal = new TxJournal();
   for (const l of f.lines) journal.add(l);
-  return reconcileRun({ dir: RUN, summary: f.summary, world: f.world, journal }, reader, NET);
+  return reconcileRun({ dir: RUN, summary: f.summary, world: f.world, journal }, reader, NET, opts);
 }
 const allHold = (out: { checks: Record<string, boolean> }) => Object.values(out.checks).every(Boolean);
 const saved = JSON.parse(readFileSync(`${RUN}/reconciliation.json`, 'utf8'));
@@ -92,5 +94,40 @@ describe('reconcile-run: the vault is the one the run deployed, holding the toke
     const out = await check(f);
     assert.equal(allHold(out), false);
     assert.equal(out.vault.ok, false);
+  });
+});
+
+/// testnet-4 as a run that records the full fee: summary.feeBasis 'full', each receipt's journaled fee the chain's full fee
+function fullFeeRun() {
+  const f = files();
+  f.summary.feeBasis = 'full';
+  for (const l of f.lines) if (l.status === 'success' || l.status === 'reverted') l.gasWei = feeOf(recorded[callKey('getTransactionReceipt', { hash: l.hash })] as any).toString();
+  return f;
+}
+describe('reconcile-run: the fee basis is the run\'s, never inferred from the amount under review', () => {
+  it('a full-fee run reconciles on its own metadata, with no basis named', async () => {
+    const out = await check(fullFeeRun(), chain(), {});
+    assert.ok(allHold(out), JSON.stringify(out.mismatches));
+    assert.deepEqual(out.feeBasis, { basis: 'full', from: 'summary.json' });
+  });
+  it('in a full-fee run, one receipt journaled without its L1 data fee fails', async () => {
+    const f = fullFeeRun();
+    const l = f.lines.find((x) => x.status === 'success' && x.role === 'lp')!;
+    const r = recorded[callKey('getTransactionReceipt', { hash: l.hash })] as any;
+    assert.ok(BigInt(r.l1Fee) > 0n);
+    l.gasWei = (r.gasUsed * r.effectiveGasPrice).toString();
+    const out = await check(f, chain(), {});
+    assert.equal(allHold(out), false);
+    assert.equal(out.mismatches.length, 1);
+  });
+  it('a run that records no basis is refused unless one is named; a named basis that contradicts the run is refused', async () => {
+    await assert.rejects(check(files(), chain(), {}), /fee basis/);
+    await assert.rejects(check(fullFeeRun(), chain(), { feeBasis: 'execution' }), /fee basis/);
+  });
+  it('testnet-4 named as execution-only: a full fee in it is a mismatch too', async () => {
+    const f = files();
+    const l = f.lines.find((x) => x.status === 'success' && x.role === 'lp')!;
+    l.gasWei = feeOf(recorded[callKey('getTransactionReceipt', { hash: l.hash })] as any).toString();
+    assert.equal(allHold(await check(f)), false);
   });
 });
