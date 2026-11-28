@@ -3,7 +3,10 @@
 // Each case changes one thing in a copy of the run and asserts the reconciliation notices.
 //   npx tsx --test test/reconcile-run.test.ts
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { TxJournal, type JournalLine } from '../src/journal.js';
 import { formatEther, parseEther } from 'viem';
@@ -139,6 +142,24 @@ describe('reconcile-run: the fee basis is the run\'s, never inferred from the am
   it('a run that records no basis is refused unless one is named; a named basis that contradicts the run is refused', async () => {
     await assert.rejects(check(files(), chain(), {}), /fee basis/);
     await assert.rejects(check(fullFeeRun(), chain(), { feeBasis: 'execution' }), /fee basis/);
+  });
+  it("an unknown basis ('ful'), named or recorded, is refused before any receipt is read", async () => {
+    const asked: string[] = [];
+    const reader = new Proxy(chain(), { get: (o, m: string) => { asked.push(m); return (o as any)[m]; } }) as ChainReader;
+    await assert.rejects(check(files(), reader, { feeBasis: 'ful' as any }), /unknown fee basis.*ful/);
+    const f = files();
+    f.summary.feeBasis = 'ful';
+    await assert.rejects(check(f, reader, { feeBasis: 'execution' }), /unknown fee basis.*ful/);
+    await assert.rejects(check(fullFeeRun(), reader, { feeBasis: '' as any }), /unknown fee basis/);
+    assert.deepEqual(asked, []);
+  });
+  it("the command with FEE_BASIS=ful on testnet-4's unmarked summary exits 1 and writes no report", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'g825-ful-'));
+    for (const f of ['summary.json', 'world.json', 'journal.jsonl']) copyFileSync(`${RUN}/${f}`, join(dir, f));
+    const r = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/reconcile-run.ts', dir], { env: { ...process.env, FEE_BASIS: 'ful', BALLAST_NETWORK: 'testnet' }, encoding: 'utf8' });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /unknown fee basis.*ful/);
+    assert.equal(existsSync(join(dir, 'reconciliation.json')), false);
   });
   it('testnet-4 named as execution-only: a full fee in it is a mismatch too', async () => {
     const f = files();

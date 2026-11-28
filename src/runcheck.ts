@@ -32,14 +32,20 @@ export interface Run { dir: string; summary: any; world: any; journal: TxJournal
 export const callKey = (method: string, args: unknown) => `${method} ${JSON.stringify(args, (_k, v) => (typeof v === 'bigint' ? v.toString() : typeof v === 'string' ? v.toLowerCase() : v))}`;
 
 export type FeeBasis = 'full' | 'execution';
+/// The one reading of a fee basis, for the caller's and the run's alike: absent, or exactly one of the two.
+export function parseFeeBasis(v: unknown, from: string): FeeBasis | undefined {
+  if (v === undefined) return undefined;
+  if (v === 'full' || v === 'execution') return v;
+  throw new Error(`${from} names an unknown fee basis: ${JSON.stringify(v)} (it is 'full' or 'execution')`);
+}
 
-export async function reconcileRun(run: Run, pub: ChainReader, net: { name: string; chainId: number }, opts: { feeBasis?: FeeBasis } = {}) {
+export async function reconcileRun(run: Run, pub: ChainReader, net: { name: string; chainId: number }, opts: { feeBasis?: string } = {}) {
   const { summary, world, journal } = run;
-  const recorded: FeeBasis | undefined = summary.feeBasis;
-  if (recorded !== undefined && recorded !== 'full' && recorded !== 'execution') throw new Error(`summary.json names an unknown fee basis: ${recorded}`);
-  if (recorded && opts.feeBasis && opts.feeBasis !== recorded) throw new Error(`the run records fee basis '${recorded}'; '${opts.feeBasis}' was named`);
-  if (!recorded && !opts.feeBasis) throw new Error("the run records no fee basis (it predates summary.feeBasis): name it (FEE_BASIS=execution for a journal written before 91b9c2d)");
-  const feeBasis = { basis: (recorded ?? opts.feeBasis)!, from: recorded ? 'summary.json' : 'named by the caller' };
+  // both read before anything else, so an unknown value stops the run before the chain is asked anything
+  const recorded = parseFeeBasis(summary.feeBasis, 'summary.json'), asked = parseFeeBasis(opts.feeBasis, 'the caller');
+  if (recorded && asked && asked !== recorded) throw new Error(`the run records fee basis '${recorded}'; '${asked}' was named`);
+  if (!recorded && !asked) throw new Error("the run records no fee basis (it predates summary.feeBasis): name it (FEE_BASIS=execution for a journal written before 91b9c2d)");
+  const feeBasis = { basis: (recorded ?? asked)!, from: recorded ? 'summary.json' : 'named by the caller' };
   // one chain before anything is folded: the node's own answer, the configuration, the summary, every journal line
   const node = await pub.getChainId();
   const lines = journal.lines().filter((l) => l.chainId !== net.chainId);
