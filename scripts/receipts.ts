@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createPublicClient, formatEther, http, type Hex } from 'viem';
 import { chainOf, TESTNET } from '../src/config.js';
 import type { JournalLine } from '../src/journal.js';
+import { feeOf } from '../src/setup.js';
 
 const runDir = process.argv[2];
 if (!runDir) throw new Error('usage: receipts.ts <runDir>');
@@ -27,7 +28,7 @@ for (const t of summary.txs as { label: string; link: string; role: string; erro
   lines.push({
     t: new Date(Number(block.timestamp) * 1000).toISOString(), chainId: TESTNET.chainId, hash, role: t.role, label: t.label,
     nonce: tx.nonce, from: rc.from, status: rc.status, gasUsed: rc.gasUsed.toString(),
-    gasWei: (rc.gasUsed * rc.effectiveGasPrice).toString(), block: rc.blockNumber.toString(), ...(t.error ? { refusal: t.error } : {}),
+    gasWei: feeOf(rc).toString(), block: rc.blockNumber.toString(), ...(t.error ? { refusal: t.error } : {}),
   });
 }
 writeFileSync(out, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');

@@ -20,7 +20,7 @@ const RAW = serializeTransaction({ chainId: 133, type: 'eip1559', nonce: 5, to: 
 
 /// A node whose answers the test scripts: receipts by hash, the account's mined nonce count by block, the
 /// transactions in each block, and what it says about a hash it may not know.
-function node(s: { head: bigint; receipts: Record<string, { gas: bigint; block: bigint } | undefined>; countAt: (b: bigint) => number;
+function node(s: { head: bigint; receipts: Record<string, { gas: bigint; block: bigint; l1Fee?: string } | undefined>; countAt: (b: bigint) => number;
   blocks?: Record<string, { hash: Hex; nonce: number }[]>; knows?: boolean; missReceipts?: number }) {
   const calls = { blocks: 0, counts: 0, rebroadcast: [] as Hex[] };
   let misses = s.missReceipts ?? 0; // the first receipt reads miss (a node a block behind)
@@ -29,7 +29,7 @@ function node(s: { head: bigint; receipts: Record<string, { gas: bigint; block: 
     getTransactionReceipt: async ({ hash }: { hash: Hex }) => {
       const r = s.receipts[hash];
       if (!r || misses-- > 0) throw new TransactionReceiptNotFoundError({ hash });
-      return { transactionHash: hash, status: 'success', gasUsed: r.gas, effectiveGasPrice: 1n, blockNumber: r.block };
+      return { transactionHash: hash, status: 'success', gasUsed: r.gas, effectiveGasPrice: 1n, blockNumber: r.block, ...(r.l1Fee ? { l1Fee: r.l1Fee } : {}) };
     },
     getTransactionCount: async ({ blockNumber }: { blockNumber?: bigint }) => { calls.counts++; return s.countAt(blockNumber ?? s.head); },
     getTransaction: async ({ hash }: { hash: Hex }) => { if (!s.knows) throw new TransactionNotFoundError({ hash }); return {}; },
@@ -48,6 +48,12 @@ const journalWith = (nonce = 5, sentBlock = 10n) => {
 };
 
 describe('reconcile: a node that does not know a transaction proves nothing', () => {
+  it("a receipt's fee includes the L1 data fee an OP Stack chain charges (HSK Chain receipts carry `l1Fee`, as hex)", async () => {
+    const j = journalWith();
+    const tx = new Tx(node({ head: 13n, receipts: { [OURS]: { gas: 20n, block: 13n, l1Fee: '0x64' } }, countAt: () => 6 }).c, true, j);
+    assert.deepEqual(await tx.reconcile(), []);
+    assert.equal(j.latest()[0].gasWei, '120', '20 gas × 1 wei, plus 100 wei of L1 data fee');
+  });
   it('a sent transaction the node has never heard of stays open (its bytes offered again), and its later receipt is counted', async () => {
     const j = journalWith();
     const s = { head: 12n, receipts: {} as Record<string, { gas: bigint; block: bigint } | undefined>, countAt: () => 5, knows: false };

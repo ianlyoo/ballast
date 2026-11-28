@@ -15,7 +15,7 @@ export interface JournalLine {
   t: string; chainId: number; hash: string; role: string; label: string;
   nonce?: number; from?: string;
   status: TxStatus;
-  gasUsed?: string; gasWei?: string; // gasUsed × effectiveGasPrice, from the receipt
+  gasUsed?: string; gasWei?: string; // the receipt's fee: gasUsed × effectiveGasPrice + its L1 data fee (feeOf)
   block?: string;
   contract?: string; // a mined deployment: the address it created
   refusal?: string; // the decoded refusal a deliberately refused order was expected to hit

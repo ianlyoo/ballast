@@ -33,6 +33,10 @@ export function replacementKind(ours: { to?: Address | null; data?: Hex; value?:
   return 'replaced';
 }
 
+/// What a receipt cost its sender: gas used × effective gas price, plus the L1 data fee an OP Stack chain charges
+/// on top (HSK Chain receipts carry `l1Fee`; viem's default receipt format passes it through as hex).
+export const feeOf = (rc: TransactionReceipt): bigint => rc.gasUsed * rc.effectiveGasPrice + BigInt((rc as { l1Fee?: bigint | string | null }).l1Fee ?? 0);
+
 /// Sends as a role, through one gate and one journal. Every transaction is signed here, journaled (hash,
 /// nonce, the signed bytes) and only then broadcast, so a node that accepts it while the answer is lost
 /// still leaves a record. Nothing is signed for a key while an earlier send of that key is unsettled, for
@@ -135,7 +139,7 @@ export class Tx {
 
   private settle(line: Pick<JournalLine, 'hash' | 'role' | 'label'>, rc: TransactionReceipt, extra: Partial<JournalLine> = {}): JournalLine {
     return this.journal.add({ chainId: this.c.net.chainId, hash: line.hash, role: line.role, label: line.label, status: rc.status === 'success' ? 'success' : 'reverted',
-      gasUsed: rc.gasUsed.toString(), gasWei: (rc.gasUsed * rc.effectiveGasPrice).toString(), block: rc.blockNumber.toString(),
+      gasUsed: rc.gasUsed.toString(), gasWei: feeOf(rc).toString(), block: rc.blockNumber.toString(),
       ...(rc.contractAddress ? { contract: rc.contractAddress } : {}), ...extra });
   }
 
@@ -160,7 +164,7 @@ export class Tx {
     if (kind !== 'own' && kind !== 'repriced') throw new CodedError(`tx:${kind}`);
     const mined = rc.transactionHash;
     if ((rc.status === 'success') !== !expectError) throw new CodedError(expectError ? 'refusal_expected_but_mined' : 'reverted_on_chain');
-    const rec = { label, hash: mined, link: txLink(this.c.net, mined), gasUsed: rc.gasUsed, gasWei: rc.gasUsed * rc.effectiveGasPrice, role, ...(expectError ? { error: expectError } : {}) };
+    const rec = { label, hash: mined, link: txLink(this.c.net, mined), gasUsed: rc.gasUsed, gasWei: feeOf(rc), role, ...(expectError ? { error: expectError } : {}) };
     this.log.push(rec);
     if (!this.quiet) console.log(`  ${label.padEnd(44)} ${rec.link}`);
     return rec;
