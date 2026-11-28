@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { TxJournal, type JournalLine } from '../src/journal.js';
+import { formatEther, parseEther } from 'viem';
 import { feeOf } from '../src/setup.js';
 import { callKey, reconcileRun, type ChainReader } from '../src/runcheck.js';
 
@@ -175,5 +176,24 @@ describe('reconcile-run: one chain, named alike by the node, the configuration, 
     const f = files();
     f.summary.chainId = 177;
     await assert.rejects(check(f), /chain/);
+  });
+});
+
+describe('reconcile-run: a reverted transaction costs its fee, and its value never left', () => {
+  it('a reverted owner payment of 1 HSK: its fee is charged, its value is not counted as sent', async () => {
+    const f = files(), last = BigInt(saved.blocks.last), owner = f.world.owner.toLowerCase();
+    const hash = `0x${'ab'.repeat(32)}`, to = '0x00000000000000000000000000000000000000b2', fee = 21_000n * 1_001_000_000n;
+    f.lines.push({ t: '2026-11-28T04:17:00.000Z', chainId: 133, hash, role: 'owner', label: 'owner pays (reverted)', nonce: 999, from: f.world.owner, status: 'reverted', gasUsed: '21000', gasWei: fee.toString(), block: last.toString() } as JournalLine);
+    f.summary.txs.push({ label: 'owner pays (reverted)', link: `https://testnet-explorer.hskchain.net/tx/${hash}`, gasUsed: '21000', role: 'owner' });
+    f.summary.txCount++;
+    f.summary.ownerHskSpent = formatEther(parseEther(f.summary.ownerHskSpent) + fee); // the balance fell by the fee only
+    const balance = callKey('getBalance', { address: owner, blockNumber: last });
+    const out = await check(f, chain({
+      [callKey('getTransactionReceipt', { hash })]: { transactionHash: hash, status: 'reverted', from: owner, to, gasUsed: 21_000n, effectiveGasPrice: 1_001_000_000n, l1Fee: '0x0', blockNumber: last, logs: [] },
+      [callKey('getTransaction', { hash })]: { hash, from: owner, to, value: parseEther('1') },
+      [balance]: (recorded[balance] as bigint) - fee,
+    }));
+    assert.ok(allHold(out), JSON.stringify(out.checks));
+    assert.equal(out.owner.valueSentHsk, saved.owner.valueSentHsk);
   });
 });

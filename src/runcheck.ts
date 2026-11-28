@@ -10,7 +10,8 @@
 //   1b. each receipt's role in the journal is the manifest's, and its sender is that role's key: the owner and the
 //      agent as the vault names them on chain, the others as summary.json's `keys` records them, or, for a run from
 //      before they were recorded, as the recipients of the owner's `gas for the <role> key` transfers;
-//   2. the owner's cash outlay in summary.json equals its full fees plus the native value it sent, from the
+//   2. the owner's cash outlay in summary.json equals its full fees (reverted receipts included) plus the native value
+//      its successful transactions sent to others, from the
 //      chain's own transactions, and equals its balance change across the run's blocks;
 //   3. the vault is the contract the run's own creation receipt deployed (the manifest's `deploy BallastVault`
 //      transaction, sent by the owner), named alike by summary.json and world.json, and its token0/token1 on chain
@@ -64,7 +65,8 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
     if (status !== l.status || r.gasUsed !== BigInt(l.gasUsed!) || !journaled || r.blockNumber !== BigInt(l.block!))
       mismatches.push(`${h} ${l.label}: journal ${l.status}/${l.gasUsed}/${l.gasWei}/${l.block}, chain ${status}/${r.gasUsed}/${fee} (execution ${exec})/${r.blockNumber}`);
     const role = (byRole[l.role] ??= { fees: 0n, l1: 0n }); role.fees += fee; role.l1 += fee - exec;
-    if (r.from.toLowerCase() === owner) { ownerFees += fee; ownerValue += t.value; }
+    // a fee is paid whatever the status; native value leaves only on success, and only to someone else
+    if (r.from.toLowerCase() === owner) { ownerFees += fee; if (r.status === 'success' && t.to?.toLowerCase() !== owner) ownerValue += t.value; }
     seen.push({ hash: h.toLowerCase(), role: l.role, from: r.from.toLowerCase(), to: t.to?.toLowerCase() ?? null, status: r.status });
     if (creations.includes(h.toLowerCase())) creation = { hash: h, address: r.contractAddress?.toLowerCase(), from: r.from.toLowerCase(), status: r.status };
     if (r.blockNumber < first) first = r.blockNumber;
