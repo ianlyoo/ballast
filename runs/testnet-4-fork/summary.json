@@ -1,0 +1,621 @@
+{
+ "network": "fork",
+ "chainId": 133,
+ "vault": "0xd144d066764c3576f15819984c9e287612b664cd",
+ "pool": "0xAb33fF855a228Fca12dD83FA63eBB24ac7Ec8785",
+ "vaultLink": "fork:0xd144d066764c3576f15819984c9e287612b664cd",
+ "poolLink": "fork:0xAb33fF855a228Fca12dD83FA63eBB24ac7Ec8785",
+ "flow": {
+  "source": "HSKSwap WHSK/USDT 0.3% on HSK Chain mainnet (chain 177)",
+  "replayed": 28,
+  "distinct": 28,
+  "playedFromBlock": 30677124,
+  "playedToBlock": 30690477,
+  "excerptFromBlock": 30677124,
+  "excerptToBlock": 30694510,
+  "week": {
+   "days": 7,
+   "fromBlock": 30400980,
+   "toBlock": 30703380,
+   "swaps": 944,
+   "usdVolume": 19410,
+   "distinctSenders": 19,
+   "topSenders": [
+    {
+     "from": "0xec77ef78b577d758ad2ea59bd52c976bbabb4154",
+     "swaps": 903,
+     "share": 0.957
+    },
+    {
+     "from": "0x98d50f1e66ad28ad1beeb377e83c940ea8ca5568",
+     "swaps": 8,
+     "share": 0.008
+    },
+    {
+     "from": "0x8745a069574f6cd367d9877f04715617a77b7a6d",
+     "swaps": 5,
+     "share": 0.005
+    },
+    {
+     "from": "0x7e093ba1474b79481f9b87d66c99a819f25e82e2",
+     "swaps": 4,
+     "share": 0.004
+    },
+    {
+     "from": "0x05c6516a09b04230620843ea2b624056658697c6",
+     "swaps": 3,
+     "share": 0.003
+    }
+   ]
+  }
+ },
+ "prices": {
+  "steps": 18,
+  "realCloses": 12,
+  "firstClose": "2026-11-25T04:00:00.000Z",
+  "lastClose": "2026-11-27T00:00:00.000Z",
+  "spanHours": 44
+ },
+ "beforeStress": {
+  "fees": {
+   "maxFeePerGas": "1000034575",
+   "maxPriorityFeePerGas": "1000000000"
+  },
+  "counters": {
+   "deposited0": "20000000000000000000000",
+   "deposited1": "1600000000",
+   "withdrawn0": "0",
+   "withdrawn1": "0"
+  },
+  "fair": 0.07964,
+  "priceAt": 1795837784,
+  "block": 36325466,
+  "navUsd": 3202.1544271519087,
+  "principalUsd": 3199.177311087177,
+  "feesUsd": 2.9771160647321597,
+  "capitalUsd": 3211.2,
+  "holdUsd": 3192.8,
+  "gasUsd": 0.0002716887597317811,
+  "vsCapitalUsd": -9.045844536850836,
+  "vsHoldUsd": 9.3541554631488,
+  "vsHoldPct": 0.2929765554732147,
+  "stopped": false,
+  "idleHsk": 34980.54060083015,
+  "idleUsd": 123.089725,
+  "position": {
+   "tickLower": -301980,
+   "tickUpper": -301140
+  }
+ },
+ "end": {
+  "fees": {
+   "maxFeePerGas": "1000002431",
+   "maxPriorityFeePerGas": "1000000000"
+  },
+  "counters": {
+   "deposited0": "20000000000000000000000",
+   "deposited1": "1600000000",
+   "withdrawn0": "0",
+   "withdrawn1": "0"
+  },
+  "fair": 0.062119,
+  "priceAt": 1795837798,
+  "block": 36325486,
+  "navUsd": 2783.576396,
+  "principalUsd": 2780.542836517463,
+  "feesUsd": 3.0335594825367656,
+  "capitalUsd": 3211.2,
+  "holdUsd": 2842.38,
+  "gasUsd": 0.0002928590443795092,
+  "vsCapitalUsd": -427.6238968590442,
+  "vsHoldUsd": -58.80389685904447,
+  "vsHoldPct": -2.0688260140813144,
+  "stopped": true,
+  "idleHsk": 0,
+  "idleUsd": 2783.576396,
+  "position": null
+ },
+ "exposure": {
+  "hskBeforeCrash": 37115.411943143,
+  "hskAtEnd": 0
+ },
+ "refusals": [
+  {
+   "label": "agent tries a range narrower than the mandate → refused: BadRange",
+   "error": "BadRange",
+   "link": "fork:0x94076765d01745df5fc93655b521ac0bc8b224c90a2e4899f17a4377b99f0622"
+  },
+  {
+   "label": "agent tries to quote again after the stop → refused: IsStopped",
+   "error": "IsStopped",
+   "link": "fork:0x9c7268791b96e618c0c3bfa8facd4b1aa006c27dc1150f6459e39dbbeab1ba3d"
+  }
+ ],
+ "txCount": 80,
+ "gasUsed": "22793003",
+ "ownerHskSpent": "0.026363888347481454",
+ "txs": [
+  {
+   "label": "gas for the agent key",
+   "link": "fork:0x6592ce9406717b766f57cf379f9fb841d78de672cf68d0db57c0efbdad290d88",
+   "gasUsed": "21000",
+   "role": "owner"
+  },
+  {
+   "label": "gas for the keeper key",
+   "link": "fork:0x5d73914d4b099ca794c0ba7dd51ff6c7ae1ced5515f477a4f060b8210ff80cc8",
+   "gasUsed": "21000",
+   "role": "owner"
+  },
+  {
+   "label": "gas for the taker key",
+   "link": "fork:0xf291d0bd4d4eecadfa5833661a9f69dcff1882841dd7814a0625970c3455e1fa",
+   "gasUsed": "21000",
+   "role": "owner"
+  },
+  {
+   "label": "gas for the lp key",
+   "link": "fork:0x9db7e1c69c89974fe43fdf929a58c71a533da141ad226fd18e2c937ab3634273",
+   "gasUsed": "21000",
+   "role": "owner"
+  },
+  {
+   "label": "deploy mUSDT (mock USDT, 6 dp)",
+   "link": "fork:0x538a7c512db90ab3a4b6c170d7ff9d59cd586865f650cdaaeade0a46db67874d",
+   "gasUsed": "558694",
+   "role": "owner"
+  },
+  {
+   "label": "deploy mWHSK (mock WHSK, 18 dp)",
+   "link": "fork:0xf50b190d37981342c4ec82d7748e75f1aee2b18a55b51fd58d4aee63692b44ba",
+   "gasUsed": "558694",
+   "role": "owner"
+  },
+  {
+   "label": "open HSKSwap pool mWHSK/mUSDT 0.3% (off the exchange price)",
+   "link": "fork:0x4626c1baa13052fc8c361ef862404a2ba826d6f5b60f22f50139654ede150546",
+   "gasUsed": "4613637",
+   "role": "owner"
+  },
+  {
+   "label": "raise pool TWAP memory (observations)",
+   "link": "fork:0xfc8c6483cee2d2b59b013d65f43fcdecda64606df05bfb3189c82082dddead26",
+   "gasUsed": "2230466",
+   "role": "owner"
+  },
+  {
+   "label": "mint mWHSK to the background LP",
+   "link": "fork:0x369e91b2fed3b5af1e9ce86fae77e65220f0f41e7e574545cbad36d7dcf9d7b9",
+   "gasUsed": "68501",
+   "role": "owner"
+  },
+  {
+   "label": "mint mUSDT to the background LP",
+   "link": "fork:0xbe0881f9a99f71421f14fa12848087948bdd30340bbb42f14cbe20c2dc636710",
+   "gasUsed": "68453",
+   "role": "owner"
+  },
+  {
+   "label": "mint mWHSK to the taker",
+   "link": "fork:0x829de81c1db68ad4c7081942feb39c48076bcbd5979d015a06bb0365c6cc1d52",
+   "gasUsed": "51389",
+   "role": "owner"
+  },
+  {
+   "label": "mint mUSDT to the taker",
+   "link": "fork:0x25fd2f5e171592e94c4d15ea20ff5409e41202e75ddfb9f48de75a8d992a2e74",
+   "gasUsed": "51353",
+   "role": "owner"
+  },
+  {
+   "label": "mint mWHSK to the owner",
+   "link": "fork:0x1fb209cc80a922af467eb659926391ade98e58f9953acb67be0b72f5ab6157b3",
+   "gasUsed": "51401",
+   "role": "owner"
+  },
+  {
+   "label": "mint mUSDT to the owner",
+   "link": "fork:0x6b58a2d52473b34df0cc340208c0713cb8c4d9405cc6a629624d0630db2ae791",
+   "gasUsed": "51341",
+   "role": "owner"
+  },
+  {
+   "label": "LP approves the position manager",
+   "link": "fork:0xfcf12221cdfb5533ddebab19c34329ee28da2348164f377b2113b1afa8cff691",
+   "gasUsed": "46700",
+   "role": "lp"
+  },
+  {
+   "label": "taker approves the router",
+   "link": "fork:0xfc1e9ce66974921879835ed5aa42c247687211c182689fa257900070b15ecb69",
+   "gasUsed": "46700",
+   "role": "taker"
+  },
+  {
+   "label": "LP approves the position manager",
+   "link": "fork:0xd3300facf8c545fbb0faa583111dd0a27e698a0bad83c466d34660c68d1863b1",
+   "gasUsed": "46700",
+   "role": "lp"
+  },
+  {
+   "label": "taker approves the router",
+   "link": "fork:0x3ac39182265c1f84b38fdb76f8d51f6c66a961f3b1543223964fe01ba85786bc",
+   "gasUsed": "46700",
+   "role": "taker"
+  },
+  {
+   "label": "background LP: ±30% around the stale price",
+   "link": "fork:0xe48d10f3e22a8aa7c0cd162eb4f6322b2e8f192ea33c5b26257db62c0aed6a0e",
+   "gasUsed": "552276",
+   "role": "lp"
+  },
+  {
+   "label": "deploy BallastVault (owner = this key)",
+   "link": "fork:0x05dd773b1b45120bf3114d50a60a86ffb6f8252df8d063ddc6408a73a85b9317",
+   "gasUsed": "3506534",
+   "role": "owner"
+  },
+  {
+   "label": "owner approves the vault for mWHSK",
+   "link": "fork:0xa139155b127eb2cca6875236b7d87dcb1a0f5f64d4d01ee6e1ac0ec9bca4d68f",
+   "gasUsed": "46412",
+   "role": "owner"
+  },
+  {
+   "label": "owner deposits mWHSK into the vault",
+   "link": "fork:0x9cb66e76192fa1e54bb3b2d4df2713cc8186bac9eea099d7d24ae3b1497a9658",
+   "gasUsed": "77288",
+   "role": "owner"
+  },
+  {
+   "label": "owner approves the vault for mUSDT",
+   "link": "fork:0xbe137f6170da7d3bf0df88a27d95b90569a098f82610c2d561e71499e630fb25",
+   "gasUsed": "46352",
+   "role": "owner"
+  },
+  {
+   "label": "owner deposits mUSDT into the vault",
+   "link": "fork:0x9d55e052e9411f02f18d26df94e46c616c2f49dd9a282b09512398491cd75364",
+   "gasUsed": "77287",
+   "role": "owner"
+  },
+  {
+   "label": "mainnet flow, block 30677124: buy WHSK",
+   "link": "fork:0x5b09db6691f774023adbf4c2901435e6814be4384e17a2f8085ed5357f144e68",
+   "gasUsed": "126537",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677135: buy WHSK",
+   "link": "fork:0x3d9b8b00aa86e915c6127dd6581d4fa2e8d4a43a0278a0eb07f1275ed2a30f67",
+   "gasUsed": "109409",
+   "role": "taker"
+  },
+  {
+   "label": "inventory trade + quote liquidity",
+   "link": "fork:0x7bcc5a69b4298badc75a012f9b037b45b6acd7fe112921c7f4425373daf4256f",
+   "gasUsed": "629186",
+   "role": "agent"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0xc76850589b7dcddb9676b47b74013c5b30ccf476914402627d967c347fca70e9",
+   "gasUsed": "108785",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677181: buy WHSK",
+   "link": "fork:0xefaa729a229b84b1b8beeb83b4b8203cbd1e4202e9cdcea865055cc0a3072e68",
+   "gasUsed": "109389",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677188: buy WHSK",
+   "link": "fork:0x10b68a29d357da03e65ef8da32dfb577923e11f9d9e19e6da6ab33c77a84195e",
+   "gasUsed": "109361",
+   "role": "taker"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x0585c34f8d7135248b6ca85e847cb922875968055bd891af634da86bd00f65c2",
+   "gasUsed": "172908",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677191: buy WHSK",
+   "link": "fork:0xca4a8a20ce124ec27b323fa3862544328f10739ce30166ead10fb423666b7c3b",
+   "gasUsed": "109443",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677200: buy WHSK",
+   "link": "fork:0x6912880141efec72e089a7d9814e23921e0d5b65c7dedb01b26e7a7d87680d95",
+   "gasUsed": "109455",
+   "role": "taker"
+  },
+  {
+   "label": "close + quote liquidity",
+   "link": "fork:0x5965a8451c27323bf3e45f8a74d7b7eeec33d290d970c705fae428b746232593",
+   "gasUsed": "791002",
+   "role": "agent"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0xa4c4f3d3acf70b8977abf4d8ef59e0e7bfd2f26f10f7570ffad5a6deda515a82",
+   "gasUsed": "108829",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677204: buy WHSK",
+   "link": "fork:0x98deb3e5829c95b2369ee967d892811dac8349a3762fd73d675d6d8da02f6fde",
+   "gasUsed": "109425",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677231: buy WHSK",
+   "link": "fork:0x58befd693296ebe4769d4b3da5bf2a7d122afeddd7241559889ff537d2800621",
+   "gasUsed": "109423",
+   "role": "taker"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x03e7584e493e3618d2d679796b62fa91a7574357abb38950e052be609be6b32d",
+   "gasUsed": "108831",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677234: buy WHSK",
+   "link": "fork:0x9de76f91bb2a5ceb21b9c0586c9abede133963013e4931496257510af65326ae",
+   "gasUsed": "109409",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677235: buy WHSK",
+   "link": "fork:0xe3d3e520647d911aa763dad3e1d66b15a9c4a932dd8a768299c8fe7a5f195c45",
+   "gasUsed": "109423",
+   "role": "taker"
+  },
+  {
+   "label": "close + quote liquidity",
+   "link": "fork:0xc516763b0d6b0cd4b456e6c6944f581efa6f27f9dd7a7fe0778344ab386614fd",
+   "gasUsed": "718551",
+   "role": "agent"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x2f58e34f21abcb75d7e1665dc6eb9f1cb38ffa9907a36d29037a83d783b614c1",
+   "gasUsed": "108811",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677237: buy WHSK",
+   "link": "fork:0x08b3a96620ce1d43d866c0f94269fa0a83d30c0fb27898fe7d5c74e56408d37d",
+   "gasUsed": "109395",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677237: buy WHSK",
+   "link": "fork:0xb92082bfdedcfd84f014b704f55f237c26ffc96584f07093ae9e5e7908c3b88d",
+   "gasUsed": "109397",
+   "role": "taker"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0xebc2055cbfd53e3a2c1282e81145d968d20e15bd6533affef1b76e109ae89604",
+   "gasUsed": "108772",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677239: buy WHSK",
+   "link": "fork:0xdbaef6243635990a8d2aad5cf47b238967abc632e74e3f34942546928788b530",
+   "gasUsed": "109401",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677245: buy WHSK",
+   "link": "fork:0x538654853ca1e32c87b9af3117fd6b49fe3f244b010cb8376e50a6070cfa1c21",
+   "gasUsed": "108418",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677280: buy WHSK",
+   "link": "fork:0x2250ca7145228efc48ae115b8656e980c379670a1a6f7e4a1eba48276fa3d145",
+   "gasUsed": "109399",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677282: buy WHSK",
+   "link": "fork:0xf4754b8f749c1cee7b2a70450aae08f258de279c3a276ecff16e5b48c0b7f54b",
+   "gasUsed": "109385",
+   "role": "taker"
+  },
+  {
+   "label": "close + inventory trade + quote liquidity",
+   "link": "fork:0x0095d0b563c94f9c9e7c49ef5a636596d8ca050541a1ed6b8f417b4bf2ff7a51",
+   "gasUsed": "821544",
+   "role": "agent"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0xd4c69354195e8c4fc215b2b9a3c860db2f8995f8ef7c6d4280df07ee6cb92435",
+   "gasUsed": "108755",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677317: buy WHSK",
+   "link": "fork:0xae8b40fc4ccf7fe3202be87e5170001963171bcd611aaf8e35360372f2613af3",
+   "gasUsed": "109347",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677425: buy WHSK",
+   "link": "fork:0xc1a5b74f44388022f4df4d7e3e4e6d7fe28ebadc521f43ece42d13c1dc61c866",
+   "gasUsed": "109405",
+   "role": "taker"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x1e83c603ee349d52bc462519a6ec1d3ff98114e44628b5a54cc3c5e4e1c818b8",
+   "gasUsed": "108773",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677526: buy WHSK",
+   "link": "fork:0xca594f98b75434d3c9ddc389bb31d877fac22091b8ea5894b7db8d7b988e2ffb",
+   "gasUsed": "109357",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677547: buy WHSK",
+   "link": "fork:0xa0f897c47dba759781e2797c02a224326096fedb1be96d166927fc33e7361bb8",
+   "gasUsed": "109417",
+   "role": "taker"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x37e53c2fa07e49fe5f8ef5478fa27780940b805396b16e57877cc5c6555d5bfe",
+   "gasUsed": "107811",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677619: buy WHSK",
+   "link": "fork:0x35e13a30445f4955ae1f167802d2c38add94c0e081e49958e2df180f7fa9694c",
+   "gasUsed": "109415",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677621: buy WHSK",
+   "link": "fork:0x52a3c57c541eec3d8c607fdf7241d90615496515de23608153fd338c22d52293",
+   "gasUsed": "109401",
+   "role": "taker"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x7607c69ed9c452e86765fe255918b0c66f65a35d8e19f4fcd791a915a1c95674",
+   "gasUsed": "108785",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677624: buy WHSK",
+   "link": "fork:0xcc663760209feee23ab46fdf315ef987f355f5ec0578710a9e0a5b7f43b67a1d",
+   "gasUsed": "109385",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30677632: buy WHSK",
+   "link": "fork:0x26746c2f8d5c0c4cc2128d2e55cdcc44b326d721b85664d632cfbf7431ada223",
+   "gasUsed": "109389",
+   "role": "taker"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x5447dceb45d70f3de6a09cd81365f1458b78e0efa3d466d29eec8255f3c23c2c",
+   "gasUsed": "108785",
+   "role": "taker"
+  },
+  {
+   "label": "owner: setStopBand",
+   "link": "fork:0xf6f14ea26d0b22aaab8dd753d05e701db7c61776e2e8309799444b9766f0802f",
+   "gasUsed": "38122",
+   "role": "owner"
+  },
+  {
+   "label": "agent tries a range narrower than the mandate → refused: BadRange",
+   "link": "fork:0x94076765d01745df5fc93655b521ac0bc8b224c90a2e4899f17a4377b99f0622",
+   "gasUsed": "430132",
+   "role": "agent",
+   "error": "BadRange"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x50839c0d46e9381a8e271b8ea2d74919ca1fa191fcf02243eaded1f1d2406f14",
+   "gasUsed": "108759",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30681332: buy WHSK",
+   "link": "fork:0xd64a943c6ac149971c626f1c8f229739e7cd7a63ba0ac176b938bb60a14b190b",
+   "gasUsed": "109427",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30681332: buy WHSK",
+   "link": "fork:0x28ad3a2aa59c4622d19b60824f8c76000c14e6ec24095bca4cad5cb0e3344117",
+   "gasUsed": "109441",
+   "role": "taker"
+  },
+  {
+   "label": "close + quote liquidity",
+   "link": "fork:0x2daf5dd027efd9d136c85bfe30111345c5b87dbcfcaf023dfd13e4fe0fbd3ebf",
+   "gasUsed": "764517",
+   "role": "agent"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x20d0141364b9f9daa84d2d965e704a10c854776e0142c166be83fcdba1a264f0",
+   "gasUsed": "108744",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30681332: buy WHSK",
+   "link": "fork:0x16160205bdbf9321a64d3a372e522c06bf4216ce0f9137c842ff62adc9f04821",
+   "gasUsed": "109399",
+   "role": "taker"
+  },
+  {
+   "label": "mainnet flow, block 30690477: buy WHSK",
+   "link": "fork:0x3f6c7d88f8069dece744527d4e96830579880c0f73a8c1f6ad57cda3428526cd",
+   "gasUsed": "108427",
+   "role": "taker"
+  },
+  {
+   "label": "pull liquidity (agent loss limit)",
+   "link": "fork:0x8396ab64ec857d0e29075a3508f90be14ecfbc0d2bb35fe1a9271acc32a69e2d",
+   "gasUsed": "331884",
+   "role": "agent"
+  },
+  {
+   "label": "exit swap to USDT",
+   "link": "fork:0x44e216249c69d52b850e2f384280922182eed21cea419f0d1fa4dca9f4af6c0b",
+   "gasUsed": "178666",
+   "role": "agent"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x501f4ddcdf01fb4e154a8a8cf0cf8a17eb5f621c8c2150dfc3741b48b794097f",
+   "gasUsed": "108791",
+   "role": "taker"
+  },
+  {
+   "label": "keeper: stopOut (anyone may call)",
+   "link": "fork:0x824bd8e6df7088545c58e8817097fa321f0efa414f9c08e3696ba57ee56043b8",
+   "gasUsed": "151171",
+   "role": "keeper"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x7df07d37262075fe7cedaaed0f8655fba6c9e18ab5aff0355f3652755dbe426e",
+   "gasUsed": "108772",
+   "role": "taker"
+  },
+  {
+   "label": "keeper: stopOut (anyone may call)",
+   "link": "fork:0x09807a31e4c7c6197da2e991e671d4c970fbf977e8a8fa4e18713ef340e5179f",
+   "gasUsed": "147287",
+   "role": "keeper"
+  },
+  {
+   "label": "market: other traders move the pool to the exchange price",
+   "link": "fork:0x6b3d95fa173f92755f13fa28ff34dbcd306d5bcac0b6dbdbc10b398f88b6fa58",
+   "gasUsed": "108732",
+   "role": "taker"
+  },
+  {
+   "label": "agent tries to quote again after the stop → refused: IsStopped",
+   "link": "fork:0x9c7268791b96e618c0c3bfa8facd4b1aa006c27dc1150f6459e39dbbeab1ba3d",
+   "gasUsed": "27941",
+   "role": "agent",
+   "error": "IsStopped"
+  }
+ ]
+}

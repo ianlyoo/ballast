@@ -1,0 +1,71 @@
+{
+ "run": "runs/testnet-4",
+ "network": "testnet",
+ "chainId": 133,
+ "checkedAt": "2026-11-28T04:17:04.573Z",
+ "blocks": {
+  "first": "36325586",
+  "last": "36326366"
+ },
+ "receipts": 80,
+ "reverted": 2,
+ "unsettled": [],
+ "networkFeesHsk": "0.022816450642301724",
+ "l1DataFeesHsk": "0.000000778763301724",
+ "feesByRole": {
+  "agent": {
+   "feesHsk": "0.004698032586483413",
+   "l1DataFeesHsk": "0.000000040287483413"
+  },
+  "keeper": {
+   "feesHsk": "0.000298763744499471",
+   "l1DataFeesHsk": "0.000000007286499471"
+  },
+  "lp": {
+   "feesHsk": "0.000646334881057521",
+   "l1DataFeesHsk": "0.000000013205057521"
+  },
+  "owner": {
+   "feesHsk": "0.012192594240298367",
+   "l1DataFeesHsk": "0.000000490316298367"
+  },
+  "taker": {
+   "feesHsk": "0.004980725189962952",
+   "l1DataFeesHsk": "0.000000227667962952"
+  }
+ },
+ "journalRecorded": {
+  "full": 0,
+  "execution only": 80
+ },
+ "owner": {
+  "outlayHsk": "0.022818957745847138",
+  "feesHsk": "0.012192594240298367",
+  "valueSentHsk": "0.010626363505548771",
+  "balanceChangeHsk": "0.022818957745847138"
+ },
+ "vaultTokens": [
+  {
+   "token": "mWHSK",
+   "address": "0x460ffbbbd53c9d97e3c163a6a1e53d9b7592bfb6",
+   "fromReceipts": "0",
+   "onChain": "0",
+   "match": true
+  },
+  {
+   "token": "mUSDT",
+   "address": "0xeb2bf055b015c4d2625e7cba809bb8dd2a416bb5",
+   "fromReceipts": "2783101068",
+   "onChain": "2783101068",
+   "match": true
+  }
+ ],
+ "mismatches": [],
+ "checks": {
+  "every journaled receipt matches the chain (status, gas used, fee, block)": true,
+  "no journal line is left unsettled": true,
+  "the owner's outlay equals its full fees plus the value it sent": true,
+  "the owner's outlay equals its balance change across the run's blocks": true,
+  "the vault's final token balances equal what its receipts' Transfer logs moved": true
+ }
+}
