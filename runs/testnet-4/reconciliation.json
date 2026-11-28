@@ -2,7 +2,6 @@
  "run": "runs/testnet-4",
  "network": "testnet",
  "chainId": 133,
- "checkedAt": "2026-11-28T04:17:04.573Z",
  "blocks": {
   "first": "36325586",
   "last": "36326366"
@@ -34,15 +33,58 @@
    "l1DataFeesHsk": "0.000000227667962952"
   }
  },
- "journalRecorded": {
-  "full": 0,
-  "execution only": 80
+ "feeBasis": {
+  "basis": "execution",
+  "from": "named by the caller"
  },
  "owner": {
   "outlayHsk": "0.022818957745847138",
   "feesHsk": "0.012192594240298367",
   "valueSentHsk": "0.010626363505548771",
   "balanceChangeHsk": "0.022818957745847138"
+ },
+ "manifest": {
+  "txCount": 80,
+  "listed": 80,
+  "receipts": 80,
+  "missing": [],
+  "extra": [],
+  "duplicates": []
+ },
+ "roles": {
+  "keys": {
+   "owner": {
+    "address": "0xa815013e3e6b83c9b37ad281fa7692ea2b926057",
+    "from": "vault.owner()"
+   },
+   "agent": {
+    "address": "0x62831127a788d964c46302fb0b7e8ed9c81b409f",
+    "from": "vault.agent()"
+   },
+   "lp": {
+    "address": "0x89ccf8a40ba4d8020214e3fe323aa7244255ec09",
+    "from": "gas for the lp key"
+   },
+   "taker": {
+    "address": "0xc0cc6a80bbc24caef33567ad889decdc312ca507",
+    "from": "gas for the taker key"
+   },
+   "keeper": {
+    "address": "0x3312af28b3f83b2197c7eaaca503701052ea74d7",
+    "from": "gas for the keeper key"
+   }
+  },
+  "mismatches": []
+ },
+ "vault": {
+  "creations": 1,
+  "createdBy": "0x7e0d8e29b8b2c6d81a0cede8a828448d67c5474d813aa8c7db8e11f52b5c0aac",
+  "deployed": "0xd144d066764c3576f15819984c9e287612b664cd",
+  "summary": "0xd144d066764c3576f15819984c9e287612b664cd",
+  "world": "0xd144d066764c3576f15819984c9e287612b664cd",
+  "token0": "0x460ffbbbd53c9d97e3c163a6a1e53d9b7592bfb6",
+  "token1": "0xeb2bf055b015c4d2625e7cba809bb8dd2a416bb5",
+  "ok": true
  },
  "vaultTokens": [
   {
@@ -62,10 +104,14 @@
  ],
  "mismatches": [],
  "checks": {
-  "every journaled receipt matches the chain (status, gas used, fee, block)": true,
+  "the journal's receipts are exactly the run's manifest (summary.txs and txCount)": true,
+  "every journaled receipt matches the chain (status, gas used, fee on the run's basis, block)": true,
   "no journal line is left unsettled": true,
   "the owner's outlay equals its full fees plus the value it sent": true,
   "the owner's outlay equals its balance change across the run's blocks": true,
+  "every receipt's role is the manifest's, sent by that role's key": true,
+  "the vault is the one the run's creation receipt deployed, holding the tokens the run names": true,
   "the vault's final token balances equal what its receipts' Transfer logs moved": true
- }
+ },
+ "checkedAt": "2026-11-28T04:40:00.036Z"
 }
