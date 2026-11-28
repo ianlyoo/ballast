@@ -1,6 +1,6 @@
 {
  "gate": "Gate 1 (verdict 2026-11-27): reconciled exit on a pinned fork through the testnet position manager",
- "ranAt": "2026-11-27T12:19:25.278Z",
+ "ranAt": "2026-11-28T04:41:18.202Z",
  "fork": {
   "chainId": 133,
   "block": 36282525,
@@ -17,7 +17,7 @@
   "usdtIn": 14.999421
  },
  "pull": {
-  "tx": "0x541e32c1b07e5d3229a65f792675562803ddf0ff574f36753227612cdf25bf4c",
+  "tx": "0xc81f0c23462cdd675b2f43776e26897363a2b937e2909d00f5d940758020500f",
   "principal0": "3962560942294361514829",
   "principal1": "389424674",
   "fees0": "0",
