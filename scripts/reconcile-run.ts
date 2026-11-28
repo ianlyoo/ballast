@@ -27,8 +27,8 @@ const out = await reconcileRun({ dir: runDir, summary: json('summary.json'), wor
 const big = (_k: string, v: unknown) => (typeof v === 'bigint' ? { $bigint: v.toString() } : v);
 if (process.env.RECORD) writeFileSync(process.env.RECORD, JSON.stringify(answers, big) + '\n');
 writeFileSync(join(runDir, 'reconciliation.json'), JSON.stringify({ ...out, checkedAt: new Date().toISOString() }, null, 1) + '\n');
-const { receipts, reverted, networkFeesHsk, l1DataFeesHsk, feesByRole, feeBasis, owner, manifest, vault, vaultTokens, checks } = out;
-console.log(JSON.stringify({ receipts, reverted, networkFeesHsk, l1DataFeesHsk, feesByRole, feeBasis, owner, manifest, vault, vaultTokens, checks }, null, 1));
+const { receipts, reverted, networkFeesHsk, l1DataFeesHsk, feesByRole, feeBasis, owner, manifest, roles, vault, vaultTokens, checks } = out;
+console.log(JSON.stringify({ receipts, reverted, networkFeesHsk, l1DataFeesHsk, feesByRole, feeBasis, owner, manifest, roles, vault, vaultTokens, checks }, null, 1));
 const ok = Object.values(checks).every(Boolean);
 console.log(ok ? 'reconciled: every check holds' : 'NOT reconciled');
 process.exit(ok ? 0 : 1);

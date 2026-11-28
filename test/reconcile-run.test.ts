@@ -131,3 +131,32 @@ describe('reconcile-run: the fee basis is the run\'s, never inferred from the am
     assert.equal(allHold(await check(f)), false);
   });
 });
+
+describe("reconcile-run: each receipt's role is the manifest's, and its sender is that role's key", () => {
+  it('the LP approval relabelled as keeper in the journal fails (its fee would move to the keeper)', async () => {
+    const f = files();
+    for (const l of f.lines) if (l.hash === LP_APPROVAL) l.role = 'keeper';
+    const out = await check(f);
+    assert.equal(allHold(out), false);
+    assert.equal(out.roles.mismatches.length, 1);
+  });
+  it('relabelled in the manifest too, it still fails: the sender is the LP key', async () => {
+    const f = files();
+    for (const l of f.lines) if (l.hash === LP_APPROVAL) l.role = 'keeper';
+    for (const t of f.summary.txs) if (t.link.endsWith(LP_APPROVAL)) t.role = 'keeper';
+    assert.equal(allHold(await check(f)), false);
+  });
+  it("testnet-4's keys: owner and agent from the vault on chain, the others from the owner's gas transfers to them", async () => {
+    const out = await check();
+    assert.deepEqual(Object.keys(out.roles.keys).sort(), ['agent', 'keeper', 'lp', 'owner', 'taker']);
+    assert.equal(out.roles.keys.keeper.from, 'gas for the keeper key');
+  });
+  it('a run that records its keys is checked against them', async () => {
+    const f = files();
+    const keys = Object.fromEntries(Object.entries((await check()).roles.keys).map(([r, k]: [string, any]) => [r, k.address]));
+    f.summary.keys = { ...keys, lp: keys.taker };
+    assert.equal(allHold(await check(f)), false);
+    f.summary.keys = keys;
+    assert.ok(allHold(await check(f)));
+  });
+});

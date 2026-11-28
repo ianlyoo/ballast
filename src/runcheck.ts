@@ -6,6 +6,9 @@
 //      and no journal line is left unsettled. The fee is matched on the run's own basis: summary.json's `feeBasis`
 //      ('full': `feeOf`, execution plus the L1 data fee), or, for a run from before it was recorded, the basis the
 //      caller names ('execution': a journal written before 91b9c2d). The figures are the chain's full fees either way;
+//   1b. each receipt's role in the journal is the manifest's, and its sender is that role's key: the owner and the
+//      agent as the vault names them on chain, the others as summary.json's `keys` records them, or, for a run from
+//      before they were recorded, as the recipients of the owner's `gas for the <role> key` transfers;
 //   2. the owner's cash outlay in summary.json equals its full fees plus the native value it sent, from the
 //      chain's own transactions, and equals its balance change across the run's blocks;
 //   3. the vault is the contract the run's own creation receipt deployed (the manifest's `deploy BallastVault`
@@ -41,6 +44,7 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
   const hashOf = (link: string) => (/\/tx\/(0x[0-9a-fA-F]{64})$/.exec(link)?.[1] ?? link).toLowerCase();
   const creations = (summary.txs as { label: string; link: string }[]).filter((t) => t.label.startsWith('deploy BallastVault')).map((t) => hashOf(t.link));
   let creation: { hash: string; address?: string; from: string; status: string } | undefined;
+  const seen: { hash: string; role: string; from: string; to: string | null; status: string }[] = [];
   const transfer = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
 
   const mismatches: string[] = [];
@@ -56,6 +60,7 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
       mismatches.push(`${h} ${l.label}: journal ${l.status}/${l.gasUsed}/${l.gasWei}/${l.block}, chain ${status}/${r.gasUsed}/${fee} (execution ${exec})/${r.blockNumber}`);
     const role = (byRole[l.role] ??= { fees: 0n, l1: 0n }); role.fees += fee; role.l1 += fee - exec;
     if (r.from.toLowerCase() === owner) { ownerFees += fee; ownerValue += t.value; }
+    seen.push({ hash: h.toLowerCase(), role: l.role, from: r.from.toLowerCase(), to: t.to?.toLowerCase() ?? null, status: r.status });
     if (creations.includes(h.toLowerCase())) creation = { hash: h, address: r.contractAddress?.toLowerCase(), from: r.from.toLowerCase(), status: r.status };
     if (r.blockNumber < first) first = r.blockNumber;
     if (r.blockNumber > last) last = r.blockNumber;
@@ -80,6 +85,25 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
     ok: creations.length === 1 && !!deployed && creation!.from === owner && lc(summary.vault) === deployed && vault === deployed
       && token0 === lc(world.token0) && token1 === lc(world.token1) && lc(world.hsk) === (world.hskIsToken0 ? token0 : token1) && lc(world.usd) === (world.hskIsToken0 ? token1 : token0),
   };
+  // the keys: the owner and agent the vault names, the others as recorded (or funded, for an older run)
+  const named = parseAbi(['function owner() view returns (address)', 'function agent() view returns (address)']);
+  const onVault = (fn: 'owner' | 'agent') => (deployed ? pub.readContract({ address: deployed as Address, abi: named, functionName: fn, blockNumber: last }).then((a) => a.toLowerCase(), () => null) : null);
+  const [vaultOwner, vaultAgent] = await Promise.all([onVault('owner'), onVault('agent')]);
+  const keys: Record<string, { address: string | null; from: string }> = { owner: { address: vaultOwner, from: 'vault.owner()' }, agent: { address: vaultAgent, from: 'vault.agent()' } };
+  const manifestRole = new Map((summary.txs as { link: string; role: string; label: string }[]).map((t) => [hashOf(t.link), t]));
+  const roles = new Set([...seen.map((x) => x.role), ...[...manifestRole.values()].map((t) => t.role)]);
+  for (const r of roles) {
+    if (r === 'owner' || r === 'agent') continue;
+    if (summary.keys) { keys[r] = { address: lc(summary.keys[r]) ?? null, from: 'summary.keys' }; continue; }
+    const paid = seen.filter((x) => x.status === 'success' && x.from === vaultOwner && manifestRole.get(x.hash)?.label === `gas for the ${r} key`);
+    keys[r] = { address: paid.length === 1 ? paid[0].to : null, from: `gas for the ${r} key` };
+  }
+  const roleMismatches = [
+    ...(lc(world.owner) !== vaultOwner || lc(world.agent) !== vaultAgent ? [`world.json names owner ${world.owner} and agent ${world.agent}; the vault names ${vaultOwner} and ${vaultAgent}`] : []),
+    ...(summary.keys ? ['owner', 'agent'].filter((r) => lc(summary.keys[r]) !== keys[r].address).map((r) => `summary.keys.${r} ${summary.keys[r]}, the vault's ${keys[r].address}`) : []),
+    ...seen.filter((x) => manifestRole.get(x.hash)?.role !== x.role || !keys[x.role]?.address || keys[x.role].address !== x.from)
+      .map((x) => `${x.hash}: journal role ${x.role}, manifest role ${manifestRole.get(x.hash)?.role}, sender ${x.from}, ${x.role} key ${keys[x.role]?.address ?? 'unknown'}`),
+  ];
   const vaultTokens = !vaultId.ok ? [] : await Promise.all(Object.keys(tokens).map(async (tk) => {
     const held = await pub.readContract({ address: tk as Address, abi: erc20Abi, functionName: 'balanceOf', args: [vault as Address], blockNumber: last });
     return { token: tokens[tk], address: tk, fromReceipts: moved[tk].toString(), onChain: held.toString(), match: held === moved[tk] };
@@ -101,6 +125,7 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
     'no journal line is left unsettled': open.length === 0,
     "the owner's outlay equals its full fees plus the value it sent": outlay === ownerFees + ownerValue,
     "the owner's outlay equals its balance change across the run's blocks": outlay === before - after,
+    "every receipt's role is the manifest's, sent by that role's key": roleMismatches.length === 0,
     "the vault is the one the run's creation receipt deployed, holding the tokens the run names": vaultId.ok,
     "the vault's final token balances equal what its receipts' Transfer logs moved": vaultId.ok && vaultTokens.length === 2 && vaultTokens.every((v) => v.match),
   };
@@ -111,6 +136,6 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
     feesByRole: Object.fromEntries(Object.entries(byRole).sort().map(([k, r]) => [k, { feesHsk: formatEther(r.fees), l1DataFeesHsk: formatEther(r.l1) }])),
     feeBasis, // what each journaled fee was matched as: the full fee, or the execution fee only (a journal written before 91b9c2d)
     owner: { outlayHsk: summary.ownerHskSpent, feesHsk: formatEther(ownerFees), valueSentHsk: formatEther(ownerValue), balanceChangeHsk: formatEther(before - after) },
-    manifest, vault: vaultId, vaultTokens, mismatches, checks,
+    manifest, roles: { keys, mismatches: roleMismatches }, vault: vaultId, vaultTokens, mismatches, checks,
   };
 }
