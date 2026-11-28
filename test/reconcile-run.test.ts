@@ -42,3 +42,32 @@ describe('reconcile-run: testnet-4 as recorded', () => {
       [saved.receipts, saved.reverted, saved.networkFeesHsk, saved.l1DataFeesHsk, saved.feesByRole, saved.owner, saved.vaultTokens]);
   });
 });
+
+const LP_APPROVAL = '0x79fe57233dc55dfb10aef04f7f5a2591478852c6c810dfb37f36c6da4c2c4bfb'; // block 36325614, no owner or vault effect
+describe("reconcile-run: the journal's receipts are the run's manifest (summary.txs), no more and no fewer", () => {
+  it("a non-owner approval left out of the journal (79 receipts against 80 listed) fails, naming it", async () => {
+    const f = files();
+    f.lines = f.lines.filter((l) => l.hash !== LP_APPROVAL);
+    const out = await check(f);
+    assert.equal(allHold(out), false);
+    assert.deepEqual(out.manifest.missing, [LP_APPROVAL]);
+  });
+  it('a receipt the manifest does not list, and a hash listed twice, fail', async () => {
+    const f = files();
+    const listed = f.summary.txs.find((t: { link: string }) => t.link.endsWith(LP_APPROVAL));
+    f.summary.txs = f.summary.txs.filter((t: unknown) => t !== listed);
+    f.summary.txCount--;
+    assert.deepEqual((await check(f)).manifest.extra, [LP_APPROVAL]);
+    const g = files();
+    g.summary.txs.push(g.summary.txs[0]);
+    g.summary.txCount++;
+    const out = await check(g);
+    assert.equal(allHold(out), false);
+    assert.deepEqual(out.manifest.duplicates, [g.summary.txs[0].link.split('/tx/')[1]]);
+  });
+  it("txCount must be the manifest's length", async () => {
+    const f = files();
+    f.summary.txCount = 81;
+    assert.equal(allHold(await check(f)), false);
+  });
+});

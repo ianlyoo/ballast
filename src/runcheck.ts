@@ -1,5 +1,7 @@
 // A finished run reconciled against the chain, reading only (no key, nothing sent). The command is
 // scripts/reconcile-run.ts; this is its logic, driven by any reader of the chain (a test replays recorded answers).
+//   0. the journal's receipts are exactly the run's manifest (summary.txs, by the hash in each explorer link, and
+//      txCount): none missing, none extra, none twice;
 //   1. every receipt the journal holds matches the chain's receipt for that hash: status, gas used, fee, block;
 //      and no journal line is left unsettled. The fee is the full fee (`feeOf`: execution plus the L1 data fee);
 //      a journal written before 91b9c2d recorded the execution fee only, which is matched and counted as such;
@@ -58,7 +60,18 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
     return { token: tokens[tk], address: tk, fromReceipts: moved[tk].toString(), onChain: held.toString(), match: held === moved[tk] };
   }));
 
+  // the run's own list of what it sent, against the journal's receipts
+  const listed = (summary.txs as { link: string }[]).map((t) => (/\/tx\/(0x[0-9a-fA-F]{64})$/.exec(t.link)?.[1] ?? t.link).toLowerCase());
+  const mined = receipts.map((l) => l.hash.toLowerCase());
+  const twice = (xs: string[]) => [...new Set(xs.filter((x, i) => xs.indexOf(x) !== i))];
+  const manifest = {
+    txCount: summary.txCount, listed: listed.length, receipts: mined.length,
+    missing: [...new Set(listed.filter((h) => !mined.includes(h)))], extra: mined.filter((h) => !listed.includes(h)), duplicates: [...twice(listed), ...twice(mined)],
+  };
+
   const checks = {
+    "the journal's receipts are exactly the run's manifest (summary.txs and txCount)": manifest.txCount === listed.length && listed.length === mined.length
+      && !manifest.missing.length && !manifest.extra.length && !manifest.duplicates.length,
     'every journaled receipt matches the chain (status, gas used, fee, block)': mismatches.length === 0,
     'no journal line is left unsettled': open.length === 0,
     "the owner's outlay equals its full fees plus the value it sent": outlay === ownerFees + ownerValue,
@@ -72,6 +85,6 @@ export async function reconcileRun(run: Run, pub: ChainReader, net: { name: stri
     feesByRole: Object.fromEntries(Object.entries(byRole).sort().map(([k, r]) => [k, { feesHsk: formatEther(r.fees), l1DataFeesHsk: formatEther(r.l1) }])),
     journalRecorded: recorded, // per receipt: the full fee, or the execution fee only (a journal written before 91b9c2d)
     owner: { outlayHsk: summary.ownerHskSpent, feesHsk: formatEther(ownerFees), valueSentHsk: formatEther(ownerValue), balanceChangeHsk: formatEther(before - after) },
-    vaultTokens, mismatches, checks,
+    manifest, vaultTokens, mismatches, checks,
   };
 }
