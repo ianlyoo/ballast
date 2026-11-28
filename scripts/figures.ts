@@ -1,15 +1,15 @@
 // The README's measured figures: each <!-- fig:NAME --> block below is written from the run files (and the
 // checked-in inputs named in it), so nothing inside a block is typed by hand. CHECK=1 compares those blocks
 // only; the prose outside them is not checked and carries no measurement (code constants, run commands).
-//   npx tsx scripts/figures.ts            (RUN=runs/testnet-3 FORK_RUN=runs/testnet-3-fork; CHECK=1 fails if stale)
+//   npx tsx scripts/figures.ts            (RUN=runs/testnet-4 FORK_RUN=runs/testnet-4-fork; CHECK=1 fails if stale)
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatEther, keccak256, parseEther } from 'viem';
 import { vaultArtifact } from '../src/abi.js';
 import { refusalOf, TxJournal } from '../src/journal.js';
 
-const RUN = process.env.RUN ?? 'runs/testnet-3';
-const FORK_RUN = process.env.FORK_RUN ?? 'runs/testnet-3-fork';
+const RUN = process.env.RUN ?? 'runs/testnet-4';
+const FORK_RUN = process.env.FORK_RUN ?? 'runs/testnet-4-fork';
 const EXPLORER = 'https://testnet-explorer.hskchain.net';
 const json = (f: string) => JSON.parse(readFileSync(f, 'utf8'));
 const jsonl = (f: string) => readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -29,8 +29,12 @@ const ledger = jsonl(join(RUN, 'ledger.jsonl'));
 const journal = new TxJournal(join(RUN, 'journal.jsonl'));
 const settled = journal.receipts();
 const refused = settled.filter((l) => l.status === 'reverted' && refusalOf(l)).length, otherReverts = settled.filter((l) => l.status === 'reverted').length - refused;
-const fees = (roles: string[]) => settled.filter((l) => roles.includes(l.role)).reduce((a, l) => a + BigInt(l.gasWei ?? 0), 0n);
-const roles = [...new Set(settled.map((l) => l.role))].sort();
+// fees: each receipt's full fee as the chain charged it (execution + L1 data fee), from the run's reconciliation
+// against the chain (scripts/reconcile-run.ts), which must hold before a figure is written from the run
+const rec = json(join(RUN, 'reconciliation.json'));
+if (!Object.values(rec.checks).every(Boolean) || rec.receipts !== settled.length) throw new Error(`${RUN}/reconciliation.json does not hold for this journal: run scripts/reconcile-run.ts`);
+const roles = Object.keys(rec.feesByRole).sort();
+const fees = (rs: string[]) => rs.reduce((a, r) => a + parseEther(rec.feesByRole[r]?.feesHsk ?? '0'), 0n);
 const allFees = fees(roles), agentFees = fees(['agent']);
 const gasUnits = settled.reduce((a, l) => a + BigInt(l.gasUsed ?? 0), 0n);
 const times = settled.map((l) => l.t).sort();
@@ -39,7 +43,8 @@ const outlayGap = parseEther(summary.ownerHskSpent) - fees(['owner']); // the de
 const run = [
   `\`${RUN}/\` (${kst(times[0])}–${kst(times.at(-1)!).slice(11)} KST): ${settled.length} transactions with receipts (${refused} refused on chain, kept${otherReverts ? `; ${otherReverts} other reverts` : ''}), ${(Number(gasUnits) / 1e6).toFixed(2)}M gas. Vault [\`${short(world.vault)}\`](${EXPLORER}/address/${world.vault}).`,
   '',
-  `- **Network fees**, every receipt in \`journal.jsonl\` summed once: **${hsk(allFees)}**; of that, the agent key's own: **${hsk(agentFees)}** (${roles.map((r) => `${r} ${formatEther(fees([r]))}`).join(' · ')}).`,
+  `- **Network fees**, every receipt summed once at the fee the chain charged (execution plus its L1 data fee, ${rec.l1DataFeesHsk} HSK in all): **${hsk(allFees)}**; of that, the agent key's own: **${hsk(agentFees)}** (${roles.map((r) => `${r} ${formatEther(fees([r]))}`).join(' · ')}).`,
+  `- **Reconciled against the chain** (\`${RUN}/reconciliation.json\`, \`scripts/reconcile-run.ts\`, read-only): every receipt in \`journal.jsonl\` matches the chain's (status, gas, fee, block) and none is left unsettled; the owner's outlay equals its fees plus the gas money it sent, and its balance change; the vault's final ${rec.vaultTokens.map((v: any) => v.token).join(' and ')} balances equal what its receipts' Transfer logs moved, to the base unit.${rec.journalRecorded['execution only'] ? ` (This run's journal, written before the L1 data fee was counted, records the execution fee of ${rec.journalRecorded['execution only']} receipts; the figures here are the chain's full fees.)` : ''}`,
   `- **Owner cash outlay**, the owner key's balance change over the run: ${summary.ownerHskSpent} HSK; its own fees were ${formatEther(fees(['owner']))} HSK${outlayGap > 0n ? `, and the other ${formatEther(outlayGap)} HSK went to the other keys as gas money (still held by them or spent as their fees above)` : ''}. It is shown apart because it is not a cost of the strategy.`,
   `- **What was played:** ${summary.prices.realCloses} real Gate HSK/USDT 4‑hour closes (${summary.prices.firstClose.slice(0, 16)}Z to ${summary.prices.lastClose.slice(0, 16)}Z, a ${summary.prices.spanHours}‑hour span, one tick each), then the labelled scripted and synthetic steps (${summary.prices.steps} steps in all); ${summary.flow.replayed} real mainnet swaps (${summary.flow.distinct} distinct) replayed as the flow, from mainnet blocks ${summary.flow.playedFromBlock}–${summary.flow.playedToBlock}.`,
 ].join('\n');
@@ -124,7 +129,7 @@ const deploy = `The mainnet deploy of this vault build (creation code \`${dep.cr
 
 // ---------------------------------------------------------------- the superseded run the round-1 review read
 const t2 = new TxJournal('runs/testnet-2/journal.jsonl').receipts();
-const earlier = `**Earlier runs, superseded.** \`runs/testnet-2/\` is the run the first review read (before its fixes); its files are unchanged except \`journal.jsonl\`, rebuilt from its ${t2.length} receipts by \`scripts/receipts.ts\`. \`runs/testnet-1/\` predates the design verdict. Both are kept as evidence, not as results.`;
+const earlier = `**Earlier runs, superseded.** \`runs/testnet-3/\` is a run of the build before the second review's fixes (its vault has no \`setStopBand\` or \`stopCount\`, so the current server refuses to start on it); \`runs/testnet-3-fork/\` is its fork twin. \`runs/testnet-2/\` is the run the first review read (before its fixes); its files are unchanged except \`journal.jsonl\`, rebuilt from its ${t2.length} receipts by \`scripts/receipts.ts\`. \`runs/testnet-1/\` predates the design verdict. All are kept as evidence, not as results.`;
 
 // ---------------------------------------------------------------- write
 const blocks: Record<string, string> = { pairs, tape: tapeText, deploy, run, decisions, results, fork, earlier, gate, watch };

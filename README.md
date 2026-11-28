@@ -11,7 +11,7 @@ Ballast is an agent that sits on the maker side of HSKSwap (HSK Chain's Uniswap�
 
 You set the mandate in plain English: *"tighten my stop: 8% below and 25% above"*, *"set my loss limit to 1% against holding"*, *"how am I doing against holding?"*. Anything that changes the on‑chain rules waits for your signature.
 
-> Built for the HSK Chain Horizon Hackathon · Seoul, Track 1 (AI Agent Trading). Run live on HSK Chain testnet (chain 133) by an earlier build (`runs/testnet-3`; the current build is shown on forks of testnet until testnet gas arrives, see Results) on the real HSKSwap factory, position manager and router, with a **disclosed mock WHSK/USDT pair** (why, just below). Prices come from the real exchanges, the flow is a replay of real mainnet swaps, and a read‑only screen compares the real mainnet pool with the exchange price.
+> Built for the HSK Chain Horizon Hackathon · Seoul, Track 1 (AI Agent Trading). Run live on HSK Chain testnet (chain 133) by this build (`runs/testnet-4`, 2026-11-28, see Results) on the real HSKSwap factory, position manager and router, with a **disclosed mock WHSK/USDT pair** (why, just below). Prices come from the real exchanges, the flow is a replay of real mainnet swaps, and a read‑only screen compares the real mainnet pool with the exchange price.
 
 <!-- fig:pairs -->
 Testnet does have WHSK/USDT pools, but they trade far from the market. At testnet block 36287738 (`runs/testnet-pairs.json`, `scripts/testnet-pairs.ts`): the 0.05% pool at 78.15 USDT per WHSK, the 0.3% pool at 54.21 USDT per WHSK, against 0.080‑ish on exchanges in the run. A desk anchored to the exchange price would see a permanent gap of about 681×, so the mock pair opens at the real price instead.
@@ -82,32 +82,33 @@ The position NFT is not burned on close; it stays as the record.
 
 ### Live on HSK testnet
 
-**This run predates the second review's fixes.** Its vault has no `setStopBand` or `stopCount`, so the current server refuses to start on it (see "Run it"). A run of the current build on testnet waits for testnet gas; until then the current build is exercised on forks of testnet (Gate 1 and `test/vault.test.ts`, below).
+**This run is this build**, from the one script (`scripts/demo.ts`) at the commit the last code review passed. The only code changed since counts each receipt's L1 data fee in the journal; the fees below are the chain's full fees either way. Its vault answers every function the server calls, so the server starts on it (see "Run it").
 
 <!-- fig:run -->
-`runs/testnet-3/` (2026-11-27 15:46–16:12 KST): 80 transactions with receipts (2 refused on chain, kept), 22.66M gas. Vault [`0x52b1…ffa6`](https://testnet-explorer.hskchain.net/address/0x52b1113ff8e357960e0fd986c106b7d668e6ffa6).
+`runs/testnet-4/` (2026-11-28 12:50–13:16 KST): 80 transactions with receipts (2 refused on chain, kept), 22.79M gas. Vault [`0xd144…64cd`](https://testnet-explorer.hskchain.net/address/0xd144d066764c3576f15819984c9e287612b664cd).
 
-- **Network fees**, every receipt in `journal.jsonl` summed once: **0.022679500844 HSK**; of that, the agent key's own: **0.004701441745 HSK** (agent 0.004701441745 · keeper 0.000297955658 · lp 0.000646321676 · owner 0.012053766725 · taker 0.00498001504).
-- **Owner cash outlay**, the owner key's balance change over the run: 0.021110363152512485 HSK; its own fees were 0.012053766725 HSK, and the other 0.009056596427512485 HSK went to the other keys as gas money (still held by them or spent as their fees above). It is shown apart because it is not a cost of the strategy.
+- **Network fees**, every receipt summed once at the fee the chain charged (execution plus its L1 data fee, 0.000000778763301724 HSK in all): **0.022816450642301724 HSK**; of that, the agent key's own: **0.004698032586483413 HSK** (agent 0.004698032586483413 · keeper 0.000298763744499471 · lp 0.000646334881057521 · owner 0.012192594240298367 · taker 0.004980725189962952).
+- **Reconciled against the chain** (`runs/testnet-4/reconciliation.json`, `scripts/reconcile-run.ts`, read-only): every receipt in `journal.jsonl` matches the chain's (status, gas, fee, block) and none is left unsettled; the owner's outlay equals its fees plus the gas money it sent, and its balance change; the vault's final mWHSK and mUSDT balances equal what its receipts' Transfer logs moved, to the base unit. (This run's journal, written before the L1 data fee was counted, records the execution fee of 80 receipts; the figures here are the chain's full fees.)
+- **Owner cash outlay**, the owner key's balance change over the run: 0.022818957745847138 HSK; its own fees were 0.012192594240298367 HSK, and the other 0.010626363505548771 HSK went to the other keys as gas money (still held by them or spent as their fees above). It is shown apart because it is not a cost of the strategy.
 - **What was played:** 12 real Gate HSK/USDT 4‑hour closes (2026-11-25T04:00Z to 2026-11-27T00:00Z, a 44‑hour span, one tick each), then the labelled scripted and synthetic steps (18 steps in all); 28 real mainnet swaps (28 distinct) replayed as the flow, from mainnet blocks 30677124–30690477.
 <!-- /fig:run -->
 
 <!-- fig:decisions -->
 | decision | why (the ledger's words) | receipt |
 |---|---|---|
-| rebalance | Pool is 480 bps below exchanges, past the 50 bps fee + buffer: one inventory trade toward the exchange price. | [inventory trade + quote liquidity](https://testnet-explorer.hskchain.net/tx/0x0809922291a432a7d4d3dd7d4b6b63fc013662914b281c7786426c7bfad3d0ab) |
-| rebalance | Exchange price moved away from the range centre: re-centring. | [close + quote liquidity](https://testnet-explorer.hskchain.net/tx/0x88a1dbaa65819c89847adb72b8220431dec091ed7fe2197f476a0d3128c8a68b) |
-| rebalance | Exchange price moved away from the range centre: re-centring. | [close + quote liquidity](https://testnet-explorer.hskchain.net/tx/0xe61274e5ee495a45164e9d70bd39a8c84e728d842372e42b8157eca19197d2de) |
-| rebalance | Pool is 258 bps below exchanges, past the 50 bps fee + buffer: one inventory trade toward the exchange price. | [close + inventory trade + quote liquidity](https://testnet-explorer.hskchain.net/tx/0x35b2a57930389895f20433c39ef3dde170df83592500abde4dc08b637b999b5e) |
-| owner | Set the vault's stop band (executed by a keeper) to 0.07327–0.09955 USDT/HSK (−8% / +25% from 0.07964, replay at 07:04:48 UTC). | [owner: setMandate (new stop band)](https://testnet-explorer.hskchain.net/tx/0x53a523c6a18a72f70e7588543da710725ffd4ca177119351226ae8cce1ab29f8) |
-| refused | agent tries a range narrower than the mandate: the vault refused it (BadRange). | [agent tries a range narrower than the mandate → refused: BadRange](https://testnet-explorer.hskchain.net/tx/0xe2c030db0c31e6d13a3c1322d002e22b1bbce4f48e6792db6fcb0c9a6df10636) |
-| rebalance | Exchange price moved away from the range centre: re-centring. | [close + quote liquidity](https://testnet-explorer.hskchain.net/tx/0xe9afb87e45d11cfecfb1b7127719d8e5498032494103a7182bfe445ae696a20c) |
-| exit | Position is 2.55% behind holding, past the 1% loss limit. | [pull liquidity (agent loss limit)](https://testnet-explorer.hskchain.net/tx/0x3c41a8d441514f40ceeba1f4e2f51596c50eec728aca7953b00c127870b0b860) · [exit swap to USDT](https://testnet-explorer.hskchain.net/tx/0xa58884fa313e4c7006bdfb332ae402954e399b792d6edbe7dcfe37b966523187) |
-| stopOut | Keeper triggered the band stop: TWAP left the stop band. | [keeper: stopOut (anyone may call)](https://testnet-explorer.hskchain.net/tx/0x9f82f527a8f8184fa42a146d3d28e0071a4d293101344089ee91b50013d861fa) |
-| stopOut | Keeper triggered the band stop: TWAP left the stop band. | [keeper: stopOut (anyone may call)](https://testnet-explorer.hskchain.net/tx/0x47a787808e97cdb1076a675637a73b7d5820e5981e242f258470bfc6a3bfeeaa) |
-| refused | agent tries to quote again after the stop: the vault refused it (IsStopped). | [agent tries to quote again after the stop → refused: IsStopped](https://testnet-explorer.hskchain.net/tx/0xe2880429ace3cfa8195aa4256c142d13e179e1a28ef7333f958d34a1cf01015a) |
+| rebalance | Pool is 480 bps below exchanges, past the 50 bps fee + buffer: one inventory trade toward the exchange price. | [inventory trade + quote liquidity](https://testnet-explorer.hskchain.net/tx/0x0ad89500fda74855383a948738623b9056f9db0d6698e15724e4c8192f0df479) |
+| rebalance | Exchange price moved away from the range centre: re-centring. | [close + quote liquidity](https://testnet-explorer.hskchain.net/tx/0x14c7de20736777071cd0f0742e01699c92a9790514033cb80f8179e9edd8699f) |
+| rebalance | Exchange price moved away from the range centre: re-centring. | [close + quote liquidity](https://testnet-explorer.hskchain.net/tx/0xbb7f77be2f70d252e6ad3a7f192f2139ae0cb4d5a4bb3fcd3c8f678b1777de93) |
+| rebalance | Pool is 258 bps below exchanges, past the 50 bps fee + buffer: one inventory trade toward the exchange price. | [close + inventory trade + quote liquidity](https://testnet-explorer.hskchain.net/tx/0xd063d6b63055211c9dec0c94b5c5aa2ac9bc921085444c4d8469949c02b98882) |
+| owner | Set the vault's stop band (executed by a keeper) to 0.07327–0.09955 USDT/HSK (−8% / +25% from 0.07964, replay at 04:08:53 UTC). | [owner: setStopBand](https://testnet-explorer.hskchain.net/tx/0x1c24fabaeb4e111f3b4b0058ab711320a65e3884e98fb9d4fe2a25de74e500b5) |
+| refused | agent tries a range narrower than the mandate: the vault refused it (BadRange). | [agent tries a range narrower than the mandate → refused: BadRange](https://testnet-explorer.hskchain.net/tx/0xf8775985b1c361a1ee311bf8caa8d1a4c13b73a836c7c1716486e6de66c6e5f8) |
+| rebalance | Exchange price moved away from the range centre: re-centring. | [close + quote liquidity](https://testnet-explorer.hskchain.net/tx/0x9f497600840794c8ad5a44ab02a6bdf964dc566f2767925d4cac284725b3c239) |
+| exit | Position is 2.50% behind holding, past the 1% loss limit. | [pull liquidity (agent loss limit)](https://testnet-explorer.hskchain.net/tx/0x94ba902efb3af1d0b2b58b9e6c96840857887b860ccdefacd391862804e6497e) · [exit swap to USDT](https://testnet-explorer.hskchain.net/tx/0x285bcbe398af96bb6fc40d9331ddb72bad9e55795df1a0d591b3c79f07c95535) |
+| stopOut | Keeper triggered the band stop: TWAP left the stop band. | [keeper: stopOut (anyone may call)](https://testnet-explorer.hskchain.net/tx/0xacf7a8df732145f53edf631d1bbb3413f808fa2cd589d064c028641bd7754b69) |
+| stopOut | Keeper triggered the band stop: TWAP left the stop band. | [keeper: stopOut (anyone may call)](https://testnet-explorer.hskchain.net/tx/0x12ffe78cf609a0fbfa342ff029cea14313910781f7126c9c529dea9eea9ad732) |
+| refused | agent tries to quote again after the stop: the vault refused it (IsStopped). | [agent tries to quote again after the stop → refused: IsStopped](https://testnet-explorer.hskchain.net/tx/0x7f054b34f6f50692a36ad9935af9926d78d82489cda871affefd80e431c86145) |
 
-Every rebalance and exit carries the hash of its decision note on chain; the ledger keeps the exact note, so anyone can re‑hash it. The 8 WAITs (e.g. "Pool is 10 bps above exchanges, inside the 50 bps fee + buffer: no trade.") and the 3 chat turns are **local ledger entries without a transaction**: a WAIT sends nothing, by design.
+Every rebalance and exit carries the hash of its decision note on chain; the ledger keeps the exact note, so anyone can re‑hash it. The 8 WAITs (e.g. "Pool is 11 bps above exchanges, inside the 50 bps fee + buffer: no trade.") and the 3 chat turns are **local ledger entries without a transaction**: a WAIT sends nothing, by design.
 <!-- /fig:decisions -->
 
 <!-- fig:results -->
@@ -115,22 +116,22 @@ At one exchange price each, net of the agent key's network fees (both benchmarks
 
 | | at | value | principal + fees | agent fees | vs holding | vs net capital in |
 |---|---|---|---|---|---|---|
-| after the real path, before the crash | 0.07964 | $3,201.04 | $3,197.98 + $3.06 | 0.003394 HSK | **+$8.24 (+0.26%)** | −$10.16 |
-| after the crash | 0.062119 | $2,780.64 | $2,777.53 + $3.11 | 0.004701 HSK | **−$61.74 (−2.17%)** | −$430.56 |
+| after the real path, before the crash | 0.07964 | $3,202.15 | $3,199.18 + $2.98 | 0.003394 HSK | **+$9.35 (+0.29%)** | −$9.05 |
+| after the crash | 0.062119 | $2,783.10 | $2,780.07 + $3.03 | 0.004698 HSK | **−$59.28 (−2.09%)** | −$428.10 |
 
-**Observed:** the vault held 37,171.8 mWHSK before the crash and 0 at the final mark (2,780.64 mUSDT). The exit did not undo the loss against holding; it ended the exposure that caused it.
+**Observed:** the vault held 37,115.4 mWHSK before the crash and 0 at the final mark (2,783.1 mUSDT). The exit did not undo the loss against holding; it ended the exposure that caused it.
 
-**Bound, not a measurement:** left in place through the fall, the pre‑crash vault would be worth **at most $2,549.75** at 0.062119 before fees earned on the way down: its 37,171.8 mWHSK and 240.68 mUSDT held unchanged, at that price (a V3 position only adds HSK while the price falls). The observed final value, $2,780.64, is $230.89 higher than that bound.
+**Bound, not a measurement:** left in place through the fall, the pre‑crash vault would be worth **at most $2,551.86** at 0.062119 before fees earned on the way down: its 37,115.4 mWHSK and 246.28 mUSDT held unchanged, at that price (a V3 position only adds HSK while the price falls). The observed final value, $2,783.10, is $231.25 higher than that bound.
 <!-- /fig:results -->
 
 A maker in a crash ends up holding more of the falling token, which is why "vs holding" turns negative; the desk shows that rather than hiding it. The pool and the counterparties are ours (see "What is staged"), so these figures show the mechanism, not a market result.
 
 <!-- fig:fork -->
-The same script on a fork of HSK testnet (`runs/testnet-3-fork/`, same code) ended at $2,781.12 against $2,780.64 here (−$0.48); before the crash $3,201.04 against $3,201.04 (+$0.00). Both runs made the same 20 decisions in the same order (rebalance, hold, owner, refused, exit, stopOut, keeper); the differences in value come from block timing (TWAP windows, fee accrual).
+The same script on a fork of HSK testnet (`runs/testnet-4-fork/`, same code) ended at $2,783.58 against $2,783.10 here (−$0.48); before the crash $3,202.15 against $3,202.15 (+$0.00). Both runs made the same 20 decisions in the same order (rebalance, hold, owner, refused, exit, stopOut, keeper); the differences in value come from block timing (TWAP windows, fee accrual).
 <!-- /fig:fork -->
 
 <!-- fig:earlier -->
-**Earlier runs, superseded.** `runs/testnet-2/` is the run the first review read (before its fixes); its files are unchanged except `journal.jsonl`, rebuilt from its 76 receipts by `scripts/receipts.ts`. `runs/testnet-1/` predates the design verdict. Both are kept as evidence, not as results.
+**Earlier runs, superseded.** `runs/testnet-3/` is a run of the build before the second review's fixes (its vault has no `setStopBand` or `stopCount`, so the current server refuses to start on it); `runs/testnet-3-fork/` is its fork twin. `runs/testnet-2/` is the run the first review read (before its fixes); its files are unchanged except `journal.jsonl`, rebuilt from its 76 receipts by `scripts/receipts.ts`. `runs/testnet-1/` predates the design verdict. All are kept as evidence, not as results.
 <!-- /fig:earlier -->
 
 ### Gate 1: a reconciled exit on a pinned fork (`runs/gate1.json`)
@@ -157,7 +158,7 @@ This gate found a real bug: with a price limit the router can spend less than it
 `scripts/mainnet-watch.ts` compares the real WHSK/USDT pool with the exchange price every five minutes. Each check records the exchange price, the pool's spot and TWAP, a QuoterV2 quote for a fixed USDT size each way at the same block (the size is in each row and in the figures below), and the gas price. It **sends nothing**. It is a screen, not the desk: it shares only the desk's gap threshold (fee + buffer) and checks the edge at a fixed size after the gas of the direction it picked. The desk would also weigh its inventory, risk settings and mandate, so an OPPORTUNITY row does not show that the desk would trade.
 
 <!-- fig:watch -->
-96 checks from 2026-11-27T04:28Z to 2026-11-27T12:21Z (mainnet blocks 30703285–30717462). The pool sat -50 to 236 bps from the exchange price. **91** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **5** did not (NONE). The latest NONE: 2026-11-27T08:49Z, block 30711130: pool is 34 bps below exchanges, inside fee 30 + buffer 20 bps. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
+286 checks from 2026-11-27T04:28Z to 2026-11-28T04:16Z (mainnet blocks 30703285–30746112). The pool sat -50 to 256 bps from the exchange price. **281** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **5** did not (NONE). The latest NONE: 2026-11-27T08:49Z, block 30711130: pool is 34 bps below exchanges, inside fee 30 + buffer 20 bps. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
 <!-- /fig:watch -->
 
 ## What is staged
@@ -193,17 +194,19 @@ FORK_CHAIN=177 RPC_URL=http://127.0.0.1:8546 npx tsx --test test/mainnet-fork.te
 # the whole story from one script; keys come only from one seed on stdin (STDIN_SECRETS=seed),
 # each role's key derived from it in src/wallet.ts; BALLAST_NETWORK=fork|testnet
 BALLAST_NETWORK=testnet npx tsx scripts/demo.ts
+# then reconcile the run against the chain (read-only; writes <run>/reconciliation.json, which figures.ts requires)
+BALLAST_NETWORK=testnet npx tsx scripts/reconcile-run.ts runs/testnet-4
 
 # chat + dashboard on a deployed world, ticking against the live HSK price
 BALLAST_NETWORK=testnet npx tsx server/index.ts            # http://127.0.0.1:8787
 # WORLD defaults to this network's last completed demo run (runs/<network>-latest.json, written when the demo
-# completes; testnet-3 today); the server reads that vault's code first and refuses one from an earlier build
+# completes; testnet-4 today); the server reads that vault's code first and refuses one from an earlier build
 # (testnet-3 is one). Then open the one-time sign-in link it writes to .ballast/login-url.
 # the sign-in in a real browser beside a second local service (stub desk, sends nothing)
 CHROME=/path/to/chrome-headless-shell OUT=runs/browser/isolation.json npx tsx scripts/browser-isolation.ts
 
 # the stop keeper, independent of the server (any funded key; ONCE=1 checks once)
-BALLAST_NETWORK=testnet STDIN_SECRETS=seed WORLD=runs/testnet-3 KEEPER_INTERVAL_SEC=60 npx tsx scripts/keeper.ts
+BALLAST_NETWORK=testnet STDIN_SECRETS=seed WORLD=runs/testnet-4 KEEPER_INTERVAL_SEC=60 npx tsx scripts/keeper.ts
 
 # chat model: INTENT_MODEL=gemini with the key on stdin (STDIN_SECRETS=seed,gemini); answers are cached
 # by prompt hash in INTENT_CACHE (demo/intent-cache.json), so a recorded run replays exactly. INTENT_MODEL=rules = no model.
@@ -241,6 +244,7 @@ The mainnet deploy of this vault build (creation code `0x4e602187…`), priced b
 | `scripts/keeper.ts` | the stop keeper as its own process |
 | `scripts/make-tape.ts`, `scripts/mainnet-watch.ts` | mainnet data: real swaps, and the read‑only opportunity screen |
 | `scripts/testnet-pairs.ts` | the testnet WHSK/USDT pools' prices (why the demo uses a mock pair) |
+| `scripts/reconcile-run.ts` | a finished run checked against the chain: receipts, nothing unsettled, the owner's outlay, the vault's tokens from its Transfer logs |
 | `scripts/receipts.ts` | a run's transaction journal rebuilt from its receipts (for runs before the journal) |
 | `scripts/figures.ts` | the README's figures, from the run files |
 | `scripts/browser-isolation.ts` | the desk's sign-in checked in a real browser next to a second local service |
