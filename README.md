@@ -17,6 +17,43 @@ You set the mandate in plain English: *"tighten my stop: 8% below and 25% above"
 Testnet does have WHSK/USDT pools, but they trade far from the market. At testnet block 36287738 (`runs/testnet-pairs.json`, `scripts/testnet-pairs.ts`): the 0.05% pool at 78.15 USDT per WHSK, the 0.3% pool at 54.21 USDT per WHSK, against 0.080‑ish on exchanges in the run. A desk anchored to the exchange price would see a permanent gap of about 681×, so the mock pair opens at the real price instead.
 <!-- /fig:pairs -->
 
+## The desk
+
+![The dashboard: vault value, vs holding, fees, desk state, range against price, and the decision log](docs/dashboard.png)
+
+*The dashboard on testnet-4's vault, on a local fork of HSK testnet pinned at block 36326134 and marked at the run's price (0.07964). Cards: value (principal + fees), against holding net of gas, fees earned, the desk's settings. Below: the range against the exchange price, the pool price and the stop band, then every decision with its numbers.*
+
+![Chat: a stop-band change parsed by Gemini, previewed with its exact band, waiting for the owner's signature](docs/chat-preview.png)
+
+*Chat on the same fork: "Tighten my stop: 8% below and 25% above the current price." The model only turns the sentence into a typed intent (`{"kind":"stopBand","lowerPct":8,"upperPct":25}`); the desk validates it and computes the band, and because it is an on-chain change it waits for the owner to confirm and sign.*
+
+![Explorer: the keeper's stopOut on HSK testnet](docs/explorer-stopout.png)
+
+*The real testnet run: a keeper key's `stopOut` on the vault after the pool's TWAP left the stop band, selling 16,156 mWHSK within the vault's TWAP cap.*
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  owner(["Owner"]) -->|"chat"| server["Desk server (server/), 127.0.0.1"]
+  server -->|"text"| intent["src/intent.ts: Gemini, or rules"]
+  intent -->|"typed intent"| chat["src/chat.ts: validate"]
+  chat -->|"size, interval, risk, loss limit"| desk
+  chat -->|"on-chain change: preview"| owner
+  owner -->|"confirm"| server
+  server -->|"owner key: setStopBand, pause, resume"| vault
+  gate["Gate HSK/USDT order book"] -->|"exchange price"| desk["src/desk.ts: one tick"]
+  pool[("HSKSwap pool: slot0, TWAP")] -->|"pool state"| desk
+  desk -->|"inputs"| policy["src/policy.ts: pure decision"]
+  policy -->|"decision and note hash"| desk
+  desk -->|"agent key: rebalance, pull, exit"| vault["BallastVault.sol: mandate, caps, stop band"]
+  keeper["scripts/keeper.ts: any key"] -->|"stopOut, once the TWAP leaves the band"| vault
+  vault -->|"position manager, router"| pool
+  desk -->|"receipts, decisions"| runs[("runs/: journal and ledger")]
+```
+
+No model sits between the market and the vault: the decision is `src/policy.ts`, and the vault refuses anything outside the mandate whoever asks.
+
 ## Why the maker side
 
 HSKSwap's WHSK/USDT pool charges 0.3% (`pool.fee()` = 3000 on mainnet `0x4ff5…05dc`). A taker pays it on both legs of a round trip, so a gap has to beat about 0.6% plus slippage before trading it pays. A maker is on the other side of that fee.
@@ -40,7 +77,7 @@ The rules live in `contracts/BallastVault.sol`, not in a prompt.
 
 **Exit-path limits, stated plainly.** The caps on inventory, the cadence and the spot‑vs‑TWAP guard apply to `rebalance`. Once the agent pulls, `exitSwap` (and anyone's `stopOut`) may sell the whole risk balance, in stages, with only these limits: it sells toward the base asset only, to the vault only, and never past `maxSwapMove` ticks from the TWAP. There is no per‑sale cap on an exit and no on‑chain check against the exchange price; the exchange price lives off chain, in the agent. `pullLiquidity` itself reads no oracle and moves no price, so it works even when the pool's history is shorter than the owner's TWAP window.
 
-**Approvals.** The vault grants the position manager or the router an allowance only inside the call that uses it, for exactly that call's amounts, and resets it to zero afterwards (Gate 1 checks all four are zero). The spenders are fixed at deploy.
+**Approvals.** The vault grants the position manager or the router an allowance only inside the call that uses it, for exactly that call's amounts, and resets it to zero afterwards (the fork exit test below checks all four are zero). The spenders are fixed at deploy.
 
 **Not built: a target exposure.** Chat sets size (a share of both token budgets), interval, risk (range width) and loss limit. It does not set a target HSK/USDT mix; the asset intent only explains that the pool is fixed. A bounded exposure target is deferred.
 
@@ -82,7 +119,7 @@ The position NFT is not burned on close; it stays as the record.
 
 ### Live on HSK testnet
 
-**This run is this build**, from the one script (`scripts/demo.ts`) at the commit the last code review passed. The code changed since counts each receipt's L1 data fee in the journal (the fees below are the chain's full fees either way) and prints the dashboard's log prices to five decimals. Its vault answers every function the server calls, so the server starts on it (see "Run it").
+**This run is this build**, from the one script (`scripts/demo.ts`). Since the run, the code also counts each receipt's L1 data fee in the journal (the fees below are the chain's full fees either way) and prints the dashboard's log prices to five decimals. Its vault answers every function the server calls, so the server starts on it (see "Run it").
 
 <!-- fig:run -->
 `runs/testnet-4/` (2026-11-28 12:50–13:16 KST): 80 transactions with receipts (2 refused on chain, kept), 22.79M gas. Vault [`0xd144…64cd`](https://testnet-explorer.hskchain.net/address/0xd144d066764c3576f15819984c9e287612b664cd).
@@ -131,12 +168,12 @@ The same script on a fork of HSK testnet (`runs/testnet-4-fork/`, same code) end
 <!-- /fig:fork -->
 
 <!-- fig:earlier -->
-**Earlier runs, superseded.** `runs/testnet-3/` is a run of the build before the second review's fixes (its vault has no `setStopBand` or `stopCount`, so the current server refuses to start on it); `runs/testnet-3-fork/` is its fork twin. `runs/testnet-2/` is the run the first review read (before its fixes); its files are unchanged except `journal.jsonl`, rebuilt from its 76 receipts by `scripts/receipts.ts`. `runs/testnet-1/` predates the design verdict. All are kept as evidence, not as results.
+**Earlier runs, superseded.** `runs/testnet-3/` is a run of an earlier build (its vault has no `setStopBand` or `stopCount`, so the current server refuses to start on it); `runs/testnet-3-fork/` is its fork twin. `runs/testnet-2/` is a run of an older build; its files are unchanged except `journal.jsonl`, rebuilt from its 76 receipts by `scripts/receipts.ts`. `runs/testnet-1/` is the first run, before the vault's design settled. All are kept as evidence, not as results.
 <!-- /fig:earlier -->
 
-### Gate 1: a reconciled exit on a pinned fork (`runs/gate1.json`)
+### A reconciled exit on a pinned fork (`test/gate1.test.ts`, `runs/gate1.json`)
 
-`test/gate1.test.ts` runs on a pinned fork of HSK testnet, through the real position manager (`0x73dE…20e8`) and router:
+The test runs on a pinned fork of HSK testnet, through the real position manager (`0x73dE…20e8`) and router:
 
 1. the desk quotes;
 2. one real mainnet swap from the tape fills against it;
@@ -151,14 +188,14 @@ Replay: `FORK_BLOCK=36282525 npx hardhat node --port 8545`, then `RPC_URL=http:/
 Last run 2026-11-28T04:41Z on a fork of chain 133 pinned at block 36282525. The fill: mainnet block 30677124, 15.00 USDT. The exit sale was signed with a limit 800 ticks below the TWAP (tick -302377); the pool ended at tick -302377, and it sold 15282.2 of the 29621.7 mWHSK it held. The rest stays as inventory, counted at $1,147.16.
 <!-- /fig:gate -->
 
-This gate found a real bug: with a price limit the router can spend less than it was given, and the vault's `Swapped` event reported the amount asked for. The vault now reports what actually left it.
+This test found a real bug: with a price limit the router can spend less than it was given, and the vault's `Swapped` event reported the amount asked for. The vault now reports what actually left it.
 
 ### Read‑only mainnet opportunity screen (`runs/mainnet-watch/`)
 
 `scripts/mainnet-watch.ts` compares the real WHSK/USDT pool with the exchange price every five minutes. Each check records the exchange price, the pool's spot and TWAP, a QuoterV2 quote for a fixed USDT size each way at the same block (the size is in each row and in the figures below), and the gas price. It **sends nothing**. It is a screen, not the desk: it shares only the desk's gap threshold (fee + buffer) and checks the edge at a fixed size after the gas of the direction it picked. The desk would also weigh its inventory, risk settings and mandate, so an OPPORTUNITY row does not show that the desk would trade.
 
 <!-- fig:watch -->
-298 checks from 2026-11-27T04:28Z to 2026-11-28T05:16Z (mainnet blocks 30703285–30747921). The pool sat -50 to 256 bps from the exchange price. **293** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **5** did not (NONE). The latest NONE: 2026-11-27T08:49Z, block 30711130: pool is 34 bps below exchanges, inside fee 30 + buffer 20 bps. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
+302 checks from 2026-11-27T04:28Z to 2026-11-28T05:36Z (mainnet blocks 30703285–30748524). The pool sat -50 to 256 bps from the exchange price. **296** checks found a gap past fee + buffer with a positive edge at 100 USDT after gas (OPPORTUNITY); **6** did not (NONE). The latest NONE: 2026-11-28T05:31Z, block 30748373: pool is 50 bps below exchanges, inside fee 30 + buffer 20 bps. Rows before 2026-11-27T06:44Z were written by earlier versions (labelled TRADE/WAIT, the first ones averaging two exchanges, and costing a sale with the buy‑side gas estimate); they are kept as written and counted here under the new names.
 <!-- /fig:watch -->
 
 ## What is staged
@@ -171,10 +208,24 @@ This gate found a real bug: with a price limit the router can spend less than it
   - a **synthetic** crash (−2% → −22%), with the agent online for the first two steps and offline after.
 
   `demo/path.json` labels each step.
-- **The demo server holds the testnet owner key** so the owner can confirm from chat. A real deployment has the owner's wallet sign. The server binds to 127.0.0.1 and trusts no request by default: a session exists only after the one-time link it writes to `.ballast/login-url` (mode 0600) is opened. The token sits in the link's fragment, which a browser never sends; the page trades it once for a session that the tab keeps in `sessionStorage` and sends as a bearer header. There is no cookie: browsers send a host's cookies to every port on it, so a cookie would reach any other local service the operator visits (`scripts/browser-isolation.ts` checks this in a real browser next to a second local service: `runs/browser/isolation.json`). Every write must carry this listener's Host and Origin, a JSON body and the session. A confirmation must name the exact calls previewed in the same session (random id plus a digest of the chain, the vault and the call list), once, within five minutes. A band change writes only the band; its preview expires with the price it was computed from (30 s). Every price-dependent send (a rebalance, a loss-limit pull, a band change) carries that expiry to the one place this code signs and broadcasts (`Tx.sign`, which calls the key itself with nothing awaited in between, and `Tx.offer`): no key is asked and no node is first handed it after the expiry. A send whose expiry passes after signing but before its first offer is recorded as `unsent`. Each preview builds its exact calls once, from one read of the vault, and the confirmation sends exactly those; if that read differs when taken again at the confirmation, it is refused and a new preview is needed. A resume names the stop it lifts. A withdrawal with a position open is two steps: pause the agent and close that position by its id (`ownerClose(id)` reverts `PositionChanged` if the vault holds another), then withdraw the exact idle balances. **Trust boundary:** as with any local wallet, every process running as the operator's own OS user is inside it. Such a process can read the link file and whatever key the server was given, and nothing here defends against it. What is defended against is everything outside that user: other sites in the browser, other local services, and other users of the machine. `test/server.test.ts` sends each kind of untrusted request and asserts that neither the chat nor the signer is reached.
+- **The demo server holds the testnet owner key**, so the owner can confirm from chat; a real deployment has the owner's wallet sign. It listens on 127.0.0.1 only and trusts no request by default: see [Local sign-in and confirmations](#local-sign-in-and-confirmations).
 - **Mainnet is not deployed.** What exists is:
   - a deploy script, tested on a fork of mainnet against the real WHSK/USDT pool (`test/mainnet-fork.test.ts`) and priced by a dry run. It journals to one file per chain and key, so a run interrupted after broadcasting recovers its vault on the next run instead of deploying it twice. Only the same request recovers it: another build, agent or limit is refused with `deploy:exists`, which names the vault already there;
   - the read‑only screen above.
+
+## Local sign-in and confirmations
+
+The demo server signs with the owner key it was given, so it guards who may ask it to.
+
+- **Sign-in.** A session exists only after the one-time link the server writes to `.ballast/login-url` (mode 0600) is opened. The token sits in the link's fragment, which a browser never sends. The page trades it once for a session that the tab keeps in `sessionStorage` and sends as a bearer header.
+- **No cookie.** Browsers send a host's cookies to every port on it, so a cookie would reach any other local service the operator visits. `scripts/browser-isolation.ts` checks this in a real browser next to a second local service (`runs/browser/isolation.json`).
+- **Every write** must carry this listener's Host and Origin, a JSON body and the session.
+- **Confirmations.** A confirmation must name the exact calls previewed in the same session (a random id plus a digest of the chain, the vault and the call list), once, within five minutes. Each preview builds its calls once, from one read of the vault, and the confirmation sends exactly those; if that read differs when taken again at the confirmation, it is refused and a new preview is needed.
+- **Price expiry.** A band change writes only the band, and its preview expires with the price it was computed from (30 s). Every price-dependent send (a rebalance, a loss-limit pull, a band change) carries its expiry to the one place this code signs and broadcasts (`Tx.sign`, which calls the key with nothing awaited in between, and `Tx.offer`). No key is asked and no node is first handed the transaction after the expiry. A send whose expiry passes after signing but before its first offer is recorded as `unsent`.
+- **Owner moves.** A resume names the stop it lifts. A withdrawal with a position open takes two steps: pause the agent and close that position by its id (`ownerClose(id)` reverts `PositionChanged` if the vault holds another), then withdraw the exact idle balances.
+- **Trust boundary.** As with any local wallet, every process running as the operator's own OS user is inside it: such a process can read the link file and whatever key the server was given, and nothing here defends against it. What is defended against is everything outside that user: other sites in the browser, other local services, and other users of the machine.
+
+`test/server.test.ts` sends each kind of untrusted request and asserts that neither the chat nor the signer is reached.
 
 ## Run it
 

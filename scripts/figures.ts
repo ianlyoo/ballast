@@ -127,9 +127,9 @@ const dep = json('runs/mainnet-deploy-estimate.json');
 if (dep.creationCodeHash !== keccak256(vaultArtifact().bytecode)) throw new Error('runs/mainnet-deploy-estimate.json prices another vault build: run the DRY_RUN=1 deploy again');
 const deploy = `The mainnet deploy of this vault build (creation code \`${dep.creationCodeHash.slice(0, 10)}…\`), priced by the read-only dry run on ${dep.at.slice(0, 10)} (mainnet block ${dep.block}, \`runs/mainnet-deploy-estimate.json\`, nothing sent): ${(Number(dep.gas) / 1e6).toFixed(2)}M gas at ${(Number(dep.gasPriceWei) / 1e9).toFixed(0)} gwei = **${Number(dep.hsk).toFixed(2)} HSK**.`;
 
-// ---------------------------------------------------------------- the superseded run the round-1 review read
+// ---------------------------------------------------------------- earlier runs, kept as evidence
 const t2 = new TxJournal('runs/testnet-2/journal.jsonl').receipts();
-const earlier = `**Earlier runs, superseded.** \`runs/testnet-3/\` is a run of the build before the second review's fixes (its vault has no \`setStopBand\` or \`stopCount\`, so the current server refuses to start on it); \`runs/testnet-3-fork/\` is its fork twin. \`runs/testnet-2/\` is the run the first review read (before its fixes); its files are unchanged except \`journal.jsonl\`, rebuilt from its ${t2.length} receipts by \`scripts/receipts.ts\`. \`runs/testnet-1/\` predates the design verdict. All are kept as evidence, not as results.`;
+const earlier = `**Earlier runs, superseded.** \`runs/testnet-3/\` is a run of an earlier build (its vault has no \`setStopBand\` or \`stopCount\`, so the current server refuses to start on it); \`runs/testnet-3-fork/\` is its fork twin. \`runs/testnet-2/\` is a run of an older build; its files are unchanged except \`journal.jsonl\`, rebuilt from its ${t2.length} receipts by \`scripts/receipts.ts\`. \`runs/testnet-1/\` is the first run, before the vault's design settled. All are kept as evidence, not as results.`;
 
 // ---------------------------------------------------------------- write
 const blocks: Record<string, string> = { pairs, tape: tapeText, deploy, run, decisions, results, fork, earlier, gate, watch };
