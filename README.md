@@ -11,7 +11,7 @@ Ballast is an agent that sits on the maker side of HSKSwap (HSK Chain's Uniswap�
 
 You set the mandate in plain English: *"tighten my stop: 8% below and 25% above"*, *"set my loss limit to 1% against holding"*, *"how am I doing against holding?"*. Anything that changes the on‑chain rules waits for your signature.
 
-**Demo video** (2:43, English captions, no voice): [`docs/ballast-demo.mp4`](docs/ballast-demo.mp4).
+**Demo video** (2:38, English narration in an AI voice, English subtitles in [`docs/ballast-demo.srt`](docs/ballast-demo.srt)): [`docs/ballast-demo.mp4`](docs/ballast-demo.mp4).
 
 > Built for the HSK Chain Horizon Hackathon · Seoul, Track 1 (AI Agent Trading). Run live on HSK Chain testnet (chain 133) by this build (`runs/testnet-4`, 2026-11-28, see Results) on the real HSKSwap factory, position manager and router, with a **disclosed mock WHSK/USDT pair** (why, just below). Prices come from the real exchanges, the flow is a replay of real mainnet swaps, and a read‑only screen compares the real mainnet pool with the exchange price.
 
@@ -319,4 +319,6 @@ Built during the hackathon (from 27 Nov 2026) by Youngin Yoo (`ianlyoo`) with AI
 - Hardhat (MIT), tsx (MIT), TypeScript (Apache‑2.0).
 - Data: Gate public market API (order book; 4-hour closes for the demo path); HSK Chain mainnet and testnet public RPCs.
 
-Ballast itself: MIT.
+- Demo video (`docs/ballast-demo.mp4`, `docs/ballast-demo.srt`): the narration is an AI voice (Google Gemini TTS), the music was generated with Google Lyria, and the sound effects were synthesised for this film; the footage is this desk and the public HSK Chain testnet explorer. The video's voice, music and effects carry their own terms and are **not** under the MIT licence.
+
+Ballast itself (code and docs, apart from the demo video's audio): MIT.

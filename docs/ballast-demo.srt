@@ -1,0 +1,111 @@
+1
+00:00:01,300 --> 00:00:09,867
+This is Ballast, an agent that provides liquidity on HSKSwap, with its limits in a contract, not in a prompt.
+
+2
+00:00:10,567 --> 00:00:15,147
+Takers on HSKSwap pay 0.3% on every swap.
+
+3
+00:00:15,197 --> 00:00:18,932
+A maker earns its share of that fee on the flow it fills.
+
+4
+00:00:19,049 --> 00:00:21,135
+Ballast works the maker side.
+
+5
+00:00:21,385 --> 00:00:25,319
+It quotes around the price HSK trades at on exchanges.
+
+6
+00:00:25,369 --> 00:00:30,724
+When the pool is within fee plus buffer of that price, it waits and sends nothing.
+
+7
+00:00:30,774 --> 00:00:34,532
+Beyond it, one bounded trade, then a new quote.
+
+8
+00:00:35,232 --> 00:00:37,686
+The vault holds the funds and the mandate.
+
+9
+00:00:37,736 --> 00:00:44,131
+The agent key can quote, re-centre, trade within caps, and pull out, but never withdraw.
+
+10
+00:00:44,181 --> 00:00:46,971
+No language model is in the decision path.
+
+11
+00:00:47,671 --> 00:00:50,506
+The owner sets the mandate in plain English.
+
+12
+00:00:51,790 --> 00:01:00,759
+Gemini turns each line into a typed intent; the desk checks it, and on-chain changes, like this stop band, wait for the owner's signature.
+
+13
+00:01:05,459 --> 00:01:17,876
+We ran it on HSK Chain testnet: eighty transactions on the real HSKSwap contracts, with a disclosed mock pair, real prices and real swaps replayed, and a synthetic crash.
+
+14
+00:01:18,126 --> 00:01:24,751
+On the first tick, the pool sat 480 basis points below the exchanges: one trade, then a quote.
+
+15
+00:01:24,801 --> 00:01:26,662
+Then it mostly waited.
+
+16
+00:01:26,713 --> 00:01:30,698
+When the agent tried a range narrower than the mandate, the vault refused it.
+
+17
+00:01:32,398 --> 00:01:37,809
+In the crash, the position fell 2.5% behind holding, past its 1% limit.
+
+18
+00:01:37,859 --> 00:01:41,261
+The agent pulled out and began selling to USDT.
+
+19
+00:01:41,311 --> 00:01:46,563
+Each sale is capped near the pool's TWAP, so on this thin pool it stopped part way.
+
+20
+00:01:46,813 --> 00:01:53,337
+With the agent offline and the price still falling, a keeper called the vault's stop once the pool's TWAP left the band.
+
+21
+00:01:53,387 --> 00:01:56,722
+Anyone can, so the stop does not depend on the agent.
+
+22
+00:01:56,772 --> 00:01:59,748
+The agent's next quote was refused.
+
+23
+00:02:01,348 --> 00:02:09,120
+Net of gas, it was 0.29% ahead of holding before the crash, and 2.09% behind after.
+
+24
+00:02:09,170 --> 00:02:14,674
+Left in place, the position would have been worth at least $231 less, before fees.
+
+25
+00:02:14,724 --> 00:02:18,985
+It is our pool, so this shows the mechanism, not a market result.
+
+26
+00:02:20,085 --> 00:02:27,701
+A read-only script checks all eighty receipts against the chain, and the vault's balances, to the base unit.
+
+27
+00:02:29,101 --> 00:02:30,169
+Ballast.
+
+28
+00:02:30,219 --> 00:02:35,023
+Limits on chain, every decision on the record.
