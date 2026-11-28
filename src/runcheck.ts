@@ -20,13 +20,52 @@
 //      the vault's final balance of each token equals what the Transfer logs of the run's receipts moved in
 //      and out of it, to the base unit.
 import { erc20Abi, formatEther, parseAbi, parseAbiItem, parseEther, parseEventLogs, type Address, type Hex, type PublicClient } from 'viem';
-import type { TxJournal } from './journal.js';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { TxJournal, type JournalLine } from './journal.js';
 import { feeOf } from './setup.js';
 
 /// The chain reads a reconciliation makes; nothing here can sign or send.
 export type ChainReader = Pick<PublicClient, 'getChainId' | 'getTransactionReceipt' | 'getTransaction' | 'getBalance' | 'readContract'>;
 
 export interface Run { dir: string; summary: any; world: any; journal: TxJournal }
+
+/// The files a reconciliation checks. A report is bound to their exact bytes, and a figure is written from it only
+/// while the run's files still hold those bytes (a refused or unfinished rerun cannot leave an older pass standing).
+const INPUTS = ['summary.json', 'world.json', 'journal.jsonl'] as const;
+export interface Inputs { digest: string; files: Record<string, string> }
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+function inputsOf(text: Record<string, string>): Inputs {
+  const files = Object.fromEntries(INPUTS.map((f) => [f, sha256(text[f])]));
+  return { digest: sha256(INPUTS.map((f) => `${f} ${files[f]}`).join('\n')), files };
+}
+const readInputs = (dir: string) => Object.fromEntries(INPUTS.map((f) => [f, readFileSync(join(dir, f), 'utf8')]));
+
+/// A run as its files hold it, read once: what is checked is what is digested.
+export function loadRun(dir: string): { run: Run; inputs: Inputs } {
+  const text = readInputs(dir), journal = new TxJournal();
+  for (const l of text['journal.jsonl'].split('\n').filter(Boolean)) journal.add(JSON.parse(l) as JournalLine);
+  return { run: { dir, summary: JSON.parse(text['summary.json']), world: JSON.parse(text['world.json']), journal }, inputs: inputsOf(text) };
+}
+
+/// The report, with the digest of the inputs it checked.
+export function writeReport(dir: string, out: object, inputs: Inputs) {
+  const big = (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toString() : v);
+  writeFileSync(join(dir, 'reconciliation.json'), JSON.stringify({ ...out, inputs, checkedAt: new Date().toISOString() }, big, 1) + '\n');
+}
+
+/// The run's report, only if every check held on exactly the files the run holds now.
+export function reconciledReport(dir: string) {
+  const rec = JSON.parse(readFileSync(join(dir, 'reconciliation.json'), 'utf8'));
+  if (!rec.checks || !Object.values(rec.checks).every(Boolean)) throw new Error(`${dir}/reconciliation.json does not hold: run scripts/reconcile-run.ts`);
+  const now = inputsOf(readInputs(dir));
+  if (rec.inputs?.digest !== now.digest) {
+    const changed = INPUTS.filter((f) => rec.inputs?.files?.[f] !== now.files[f]);
+    throw new Error(`${dir}/reconciliation.json checked other inputs than the run holds now (${changed.join(', ')} changed): run scripts/reconcile-run.ts`);
+  }
+  return rec;
+}
 
 /// One call's identity, for recording a reader's answers and replaying them.
 export const callKey = (method: string, args: unknown) => `${method} ${JSON.stringify(args, (_k, v) => (typeof v === 'bigint' ? v.toString() : typeof v === 'string' ? v.toLowerCase() : v))}`;

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { formatEther, keccak256, parseEther } from 'viem';
 import { vaultArtifact } from '../src/abi.js';
 import { refusalOf, TxJournal } from '../src/journal.js';
+import { reconciledReport } from '../src/runcheck.js';
 
 const RUN = process.env.RUN ?? 'runs/testnet-4';
 const FORK_RUN = process.env.FORK_RUN ?? 'runs/testnet-4-fork';
@@ -30,9 +31,8 @@ const journal = new TxJournal(join(RUN, 'journal.jsonl'));
 const settled = journal.receipts();
 const refused = settled.filter((l) => l.status === 'reverted' && refusalOf(l)).length, otherReverts = settled.filter((l) => l.status === 'reverted').length - refused;
 // fees: each receipt's full fee as the chain charged it (execution + L1 data fee), from the run's reconciliation
-// against the chain (scripts/reconcile-run.ts), which must hold before a figure is written from the run
-const rec = json(join(RUN, 'reconciliation.json'));
-if (!Object.values(rec.checks).every(Boolean) || rec.receipts !== settled.length) throw new Error(`${RUN}/reconciliation.json does not hold for this journal: run scripts/reconcile-run.ts`);
+// against the chain (scripts/reconcile-run.ts), which must hold, on exactly the files read here, before a figure is written
+const rec = reconciledReport(RUN);
 const roles = Object.keys(rec.feesByRole).sort();
 const fees = (rs: string[]) => rs.reduce((a, r) => a + parseEther(rec.feesByRole[r]?.feesHsk ?? '0'), 0n);
 const allFees = fees(roles), agentFees = fees(['agent']);

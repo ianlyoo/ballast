@@ -4,14 +4,14 @@
 //   npx tsx --test test/reconcile-run.test.ts
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { TxJournal, type JournalLine } from '../src/journal.js';
 import { formatEther, parseEther } from 'viem';
 import { feeOf } from '../src/setup.js';
-import { callKey, reconcileRun, type ChainReader } from '../src/runcheck.js';
+import { callKey, loadRun, reconciledReport, reconcileRun, writeReport, type ChainReader } from '../src/runcheck.js';
 
 const RUN = 'runs/testnet-4', NET = { name: 'testnet', chainId: 133 };
 const recorded: Record<string, unknown> = JSON.parse(readFileSync('test/fixtures/testnet-4-chain.json', 'utf8'), (_k, v) => (v && typeof v === 'object' && '$bigint' in v ? BigInt(v.$bigint) : v));
@@ -231,5 +231,29 @@ describe('reconcile-run: a reverted transaction costs its fee, and its value nev
     }));
     assert.ok(allHold(out), JSON.stringify(out.checks));
     assert.equal(out.owner.valueSentHsk, saved.owner.valueSentHsk);
+  });
+});
+
+describe('reconcile-run: a passing report is bound to the exact inputs it checked', () => {
+  it('green, then one LP line moved to chain 177 and the rerun refused: the old report no longer feeds the figures', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'g825-stale-'));
+    for (const f of readdirSync(RUN)) copyFileSync(join(RUN, f), join(dir, f));
+    rmSync(join(dir, 'reconciliation.json'));
+    // green: the report the command writes, from the bytes it read
+    const { run, inputs } = loadRun(dir);
+    writeReport(dir, await reconcileRun(run, chain(), NET, { feeBasis: 'execution' }), inputs);
+    assert.ok(allHold(reconciledReport(dir)));
+    // the same single-line edit the review made: one LP line's chain id
+    const lines = readFileSync(join(dir, 'journal.jsonl'), 'utf8').split('\n');
+    const i = lines.findIndex((l) => l.includes('"role":"lp"'));
+    lines[i] = lines[i].replace('"chainId":133', '"chainId":177');
+    writeFileSync(join(dir, 'journal.jsonl'), lines.join('\n'));
+    const again = loadRun(dir);
+    await assert.rejects(reconcileRun(again.run, chain(), NET, { feeBasis: 'execution' }), /not one chain/);
+    assert.throws(() => reconciledReport(dir), /other inputs.*journal\.jsonl/);
+    // and the figures command refuses it, exiting nonzero before it compares or writes anything
+    const r = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/figures.ts'], { env: { ...process.env, CHECK: '1', RUN: dir }, encoding: 'utf8' });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /other inputs.*journal\.jsonl/);
   });
 });
