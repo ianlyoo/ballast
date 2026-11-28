@@ -71,3 +71,26 @@ describe("reconcile-run: the journal's receipts are the run's manifest (summary.
     assert.equal(allHold(await check(f)), false);
   });
 });
+
+describe('reconcile-run: the vault is the one the run deployed, holding the tokens it names', () => {
+  it("world.vault changed to an unused address (the summary still naming the real one) fails; no zero balance is certified", async () => {
+    const f = files();
+    f.world.vault = '0x000000000000000000000000000000000000dEaD';
+    const out = await check(f);
+    assert.equal(allHold(out), false);
+    assert.equal(out.vault.ok, false);
+  });
+  it('both files naming another address than the creation receipt fails', async () => {
+    const f = files();
+    f.world.vault = f.summary.vault = '0x000000000000000000000000000000000000dEaD';
+    assert.equal(allHold(await check(f)), false);
+  });
+  it("tokens other than the vault's own token0/token1 fail", async () => {
+    const f = files();
+    [f.world.hsk, f.world.usd] = [f.world.usd, f.world.hsk]; // the vault's pair, but not its order
+    [f.world.token0, f.world.token1] = [f.world.token1, f.world.token0];
+    const out = await check(f);
+    assert.equal(allHold(out), false);
+    assert.equal(out.vault.ok, false);
+  });
+});
